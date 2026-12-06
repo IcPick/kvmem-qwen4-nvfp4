@@ -3,16 +3,16 @@
 > **Pre-compiled Windows x64 (`sm_120a` / CUDA 13.2) Ready to Run** | **Upgraded `KVMem v0.20.poly1` → `llama.cpp b13024`** | **256K–1M Long Context + NVFP4 + Split FP8 PLE + DFlash2 / Built-in MTP + Vision on Single 32 GB RTX 5090**
 
 **Companion Lossless NVFP4 GGUF Model Bundle (Hugging Face):**
-👉 **[IceTick/Qwen4-35B-A3B-Heretic-Uncensored-NVFP4-GGUF](https://huggingface.co/IceTick/Qwen4-35B-A3B-Heretic-Uncensored-NVFP4-GGUF)**
+[`IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF`](https://huggingface.co/IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF)
 
 **Pre-compiled Windows RTX 5090 Release (No Compilation Required):**
-👉 **[Download `kvmem-qwen4-win-x64-cu132-sm120a.zip` from Releases](https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases)**
+[`kvmem-qwen4-win-x64-cu132-sm120a.zip` (Releases)](https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases)
 
 ---
 
 ## 1. Quick Start (Pre-compiled Windows Build) / 开箱即用指南
 
-1. Download **`kvmem-qwen4-win-x64-cu132-sm120a.zip`** from [Releases](https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases) and extract it into your GGUF folder (same folder as the downloaded `.gguf` files from [Hugging Face](https://huggingface.co/IceTick/Qwen4-35B-A3B-Heretic-Uncensored-NVFP4-GGUF)).
+1. Download **`kvmem-qwen4-win-x64-cu132-sm120a.zip`** from [Releases](https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases) and extract it into the GGUF folder (same directory as the `.gguf` files from [Hugging Face](https://huggingface.co/IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF)).
 2. **Prerequisites**:
    - NVIDIA Blackwell GPU (`sm_120a`: RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell) + recent NVIDIA Driver
    - **CUDA 13.2 Runtime** (`cublas64_13.dll`, `cublasLt64_13.dll` on `PATH` or next to `llama-kvmem-server.exe`)
@@ -64,7 +64,7 @@ Every bug below was caught by end-to-end hardware verification on RTX 5090 and p
 
 ## 4. Deep-Dive Comparison: DFlash2 vs Built-in MTP (Especially With Vision!)
 
-Why do people often say *"DFlash doesn't support Vision, use MTP instead"*? We benchmarked **both** side-by-side inside `llama-kvmem-server.exe` on identical prompts & images (2,114-token OCR turn on `qwen4_heretic_1k_poster.png`):
+Why is DFlash often described as *"unsupported for Vision, use MTP instead"*? Both modes were benchmarked side-by-side inside `llama-kvmem-server.exe` on identical prompts and images (2,114-token OCR turn on `qwen4_heretic_1k_poster.png`):
 
 | Mode (KVMem 256K + V2 NVFP4 + `ple-FP8` + Vision) | Net VRAM | Math / Code `tg` | Tech Prose (512 tok) `tg` | **Vision OCR `tg` & Wall** | **Vision OCR Draft Accept** |
 |---|---:|---:|---:|---:|---:|
@@ -114,7 +114,7 @@ Hardware: Single NVIDIA GeForce RTX 5090 (32,607 MiB VRAM), CUDA 13.2, VS2026 Bu
    ```bash
    git clone --depth 1 --branch b13024 https://github.com/ggml-org/llama.cpp.git backends/llamacpp
    ```
-2. Apply our verified clean patch (dry-run verified 0 rejects across all 51 files):
+2. Apply the consolidated `b13024` patch (dry-run verified 0 rejects across all 51 files):
    ```bash
    git -C backends/llamacpp apply ../../patches/llamacpp-b13024-kvmem-qwen4.patch
    ```
