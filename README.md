@@ -36,7 +36,8 @@ Tested with `Qwen4-35B-A3B-Heretic-NVFP4` GGUFs (`-fa on -ctk q8_0 -ctv q8_0 --k
 | Scenario | Logical `-c` | Prompt Tokens | Peak Net VRAM | Prefill `pp` | Decode `tg` | Verification |
 |---|---:|---:|---:|---:|---:|---|
 | V2 + `ple-FP8` + Vision (83K 3-Needle, 5.1× GPU window) | 262,144 | 83,225 | +21.8 GiB | 4,311.7 tok/s | 98.8 / 127.7 (T2) | **3/3 verbatim hit**, `stage_in=240`, T2 cache hit **83,225/83,384** (3.31s) |
-| **V2 + `ple-FP8` + `DFlash2-Q8_0` + Vision (5-Way Stack)** | 262,144 | 92–2,114 | **+23.2 GiB** | 994.4 tok/s | **269.2 tok/s** | Math ✅ Tool ✅ EN/ZH ✅ Vision OCR ✅ (3.01s) |
+| **V2 + `ple-FP8` + `DFlash2-Q8_0` + Vision (5-Way Stack)** | 262,144 | 92–2,114 | **+23.2 GiB** | 994.4 tok/s | **269.2** (Math) / 127.9 (Vis) | Math ✅ Tool ✅ EN/ZH ✅ Vision OCR ✅ (3.01s; 13.6% pixel accept) |
+| **V2 + `ple-FP8` + Embedded `MTP` (`n_max=3`) + Vision** | 262,144 | 92–2,114 | +24.3 GiB | 994.3 tok/s | 193.3 (Math) / **148.1** (Vis) | Math ✅ Tool ✅ EN/ZH ✅ Vision OCR ✅ (2.81s; **48.2% pixel accept!**) |
 | **V2 + `ple-FP8` + `DFlash2-Q8_0` (203K 3-Needle, 12.4× GPU window)** | **524,288** | **202,868** | **+22.1 GiB** | **5,941.0 tok/s** (34.1s) | **171.0 (T1) / 209.4 (T2)** | **3/3 verbatim hit @ 20K/101K/178K**, T2 cache hit **202,867/203,041** (2.25s), math ✅ |
 | **V2 + `ple-FP8` + `DFlash2-Q8_0` (Full 1M Context)** | **1,048,576** | 96 | **+21.9 GiB** | 788.3 tok/s | **244.6 tok/s** | Full 1M logical context initialized & verified ✅ |
 | V1 (`BF16Dense`) + `DFlash2-Q8_0` | 262,144 | 96 | +23.9 GiB | 890.5 tok/s | 209.5 tok/s | Math ✅ Tool ✅ EN/ZH ✅ |

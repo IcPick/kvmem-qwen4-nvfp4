@@ -5641,8 +5641,8 @@ llama_pos llama_kvmem_model_pos(uint32_t logical) {
 }
 
 bool llama_kvmem_remove_logical(llama_context * ctx, llama_pos begin, llama_pos end) {
+    auto * native = llama_get_memory(ctx);
     if (llama_get_model(ctx)->arch == LLM_ARCH_DFLASH) {
-        auto * native = llama_get_memory(ctx);
         if (auto * iswa = dynamic_cast<llama_kv_cache_iswa *>(native)) {
             return iswa->get_base()->seq_rm_logical(0, begin, end) &&
                    iswa->get_swa()->seq_rm_logical(0, begin, end);
@@ -5651,9 +5651,15 @@ bool llama_kvmem_remove_logical(llama_context * ctx, llama_pos begin, llama_pos 
         return false;
     }
     auto * mem = kvmem_capture_active();
-    if (mem) return mem->remove_logical(ctx, begin, end);
-    auto * native = llama_get_memory(ctx);
+    const bool ctx_is_kvmem = mem && (
+        native == mem ||
+        dynamic_cast<llama_memory_kvmem_hybrid *>(native) != nullptr ||
+        dynamic_cast<llama_memory_kvmem_hybrid_idx *>(native) != nullptr ||
+        dynamic_cast<llama_memory_kvmem_iswa *>(native) != nullptr ||
+        dynamic_cast<llama_memory_kvmem_mtp *>(native) != nullptr);
+    if (ctx_is_kvmem) return mem->remove_logical(ctx, begin, end);
     auto * hybrid = dynamic_cast<llama_memory_hybrid *>(native);
+    auto * hidx = dynamic_cast<llama_memory_hybrid_idx *>(native);
     auto * kv = hybrid ? hybrid->get_mem_attn() : dynamic_cast<llama_kv_cache *>(native);
     if (!kv) return llama_memory_seq_rm(native, 0, begin, end);
     if (hybrid && end < 0) {
@@ -5665,9 +5671,17 @@ bool llama_kvmem_remove_logical(llama_context * ctx, llama_pos begin, llama_pos 
             const auto row = cells.ext_get(i).logical_pos;
             if (row >= begin && row < first) { first = row; model_begin = cells.pos_get(i); }
         }
+        if (hidx && model_begin >= 0) {
+            // Keep qwen4exp MTP indexer kpool layout and recurrent state synchronized.
+            if (!hidx->seq_rm(0, model_begin, -1)) return false;
+            return kv->seq_rm_logical(0, begin, end);
+        }
         auto * recurrent = hybrid->get_mem_recr();
         if (model_begin >= 0 && recurrent->seq_pos_max(0) >= model_begin
                 && !recurrent->seq_rm(0, model_begin, -1)) return false;
+    }
+    if (hidx && hidx->get_mem_idx()) {
+        hidx->get_mem_idx()->seq_rm_logical(0, begin, end);
     }
     return kv->seq_rm_logical(0, begin, end);
 }
