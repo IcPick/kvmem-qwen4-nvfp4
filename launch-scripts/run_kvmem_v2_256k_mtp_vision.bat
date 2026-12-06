@@ -1,6 +1,8 @@
 @echo off
 REM 256K KVMem + Single-File Q8Dense + Embedded MTP (n_max=3) + Vision mmproj (0 extra draft file)
 REM Verified RTX 5090 (32 GB): ~24.3 GiB net VRAM, 193 tok/s math / 171 tok/s prose / 148 tok/s Vision OCR (48.2% accept)
+REM Official Qwen4 Thinking Mode defaults: --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --presence-penalty 0.0 --repeat-penalty 1.0
+REM For Non-thinking Mode, add --reasoning-effort none and switch to: --temp 0.7 --top-p 0.80 --top-k 20 --min-p 0.0 --presence-penalty 1.5 --repeat-penalty 1.0
 REM Tip: If host RAM <= 32 GB, omit "-lzm off -ot per_layer_token_embd=CPU" (default -lzm auto streams PLE off NVMe SSD).
 setlocal
 set "MODEL_DIR=%~dp0.."
@@ -14,4 +16,5 @@ if not exist "%KVMEM_BIN%" set "KVMEM_BIN=llama-kvmem-server.exe"
   -ngl 99 -c 262144 -fa on -ctk q8_0 -ctv q8_0 ^
   --kvmem --kvmem-budget 16384 --kvmem-gen-reserve 1024 ^
   --spec-type draft-mtp --spec-draft-n-max 3 --kvmem-mtp-state snapshots ^
+  --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --presence-penalty 0.0 --repeat-penalty 1.0 ^
   --host 127.0.0.1 --port 8081

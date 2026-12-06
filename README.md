@@ -38,6 +38,15 @@
 
 *(If host RAM is ≤ 32 GB, remove `-lzm off -ot per_layer_token_embd=CPU` so default `-lzm auto` streams the 19.5 GiB FP8 PLE table lazily off NVMe SSD with ~1% throughput difference.)*
 
+### Official Qwen4 Sampling Parameters (Pre-configured in All Launchers)
+
+All 6 `.bat` launchers ship with the official `Qwen/Qwen4-35B-A3B` **Thinking Mode** defaults enabled. For **Non-thinking Mode**, switch to the second row below:
+
+| Mode | `--temp` | `--top-p` | `--top-k` | `--min-p` | `--presence-penalty` | `--repeat-penalty` | Thinking Switch |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **Thinking (Default)** | `1.0` | `0.95` | `20` | `0.0` | `0.0` | `1.0` | Default (`reasoning_effort="high"`, `preserve_thinking=True`) |
+| **Non-thinking (Direct)** | `0.7` | `0.80` | `20` | `0.0` | `1.5` | `1.0` | `--reasoning-effort none` (KVMem) / `--reasoning off` (stock `llama-server`) |
+
 ---
 
 ## 2. Why This Project Exists & Architecture Deep-Dive

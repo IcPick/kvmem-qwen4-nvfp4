@@ -38,6 +38,15 @@
 
 *(若主机内存 ≤ 32 GB，去掉脚本中的 `-lzm off -ot per_layer_token_embd=CPU`，即可走默认 `-lzm auto` 从 NVMe 懒加载 19.5 GiB FP8 PLE，速度差仅 ~1%。)*
 
+### Qwen4 官方推荐采样参数（已全部预置进启动脚本）
+
+全部 6 个 `.bat` 启动脚本均已预置 `Qwen/Qwen4-35B-A3B` 官方推荐的**思考模式**默认参数；如需切换**非思考直答模式**，按第二行修改即可：
+
+| 模式 | `--temp` | `--top-p` | `--top-k` | `--min-p` | `--presence-penalty` | `--repeat-penalty` | 思考开关 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **思考模式（默认）** | `1.0` | `0.95` | `20` | `0.0` | `0.0` | `1.0` | 默认开启（`reasoning_effort="high"`，`preserve_thinking=True`） |
+| **非思考模式（直答）** | `0.7` | `0.80` | `20` | `0.0` | `1.5` | `1.0` | `--reasoning-effort none`（KVMem）/ `--reasoning off`（原版 `llama-server`） |
+
 ---
 
 ## 2. 架构与魔改原理
