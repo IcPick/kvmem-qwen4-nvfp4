@@ -11,6 +11,7 @@ inline bool kvmem_chat_template_override(const nlohmann::json & body, bool & thi
         std::map<std::string, std::string> & kwargs, std::string & err) {
     using json = nlohmann::json;
     bool enabled = thinking;
+    bool explicit_enable = false;
     auto merged = kwargs;
     const auto read_enable = [&](const json & obj) {
         const auto it = obj.find("enable_thinking");
@@ -20,6 +21,7 @@ inline bool kvmem_chat_template_override(const nlohmann::json & body, bool & thi
             return false;
         }
         enabled = it->get<bool>();
+        explicit_enable = true;
         return true;
     };
     if (!body.is_object()) { err = "request must be a JSON object"; return false; }
@@ -40,14 +42,18 @@ inline bool kvmem_chat_template_override(const nlohmann::json & body, bool & thi
             return false;
         }
         const auto & level = effort->get_ref<const std::string &>();
-        if (level == "none") {
-            enabled = false;
+        if (level == "none" || level == "off") {
+            if (!explicit_enable) enabled = false;
             merged.erase("reasoning_effort");
         } else if (level == "default") {
             merged.erase("reasoning_effort");
         } else {
+            if (!explicit_enable) enabled = true;
             merged["reasoning_effort"] = effort->dump();
         }
+    } else if (explicit_enable && !enabled) {
+        // Explicit enable_thinking=false clears any inherited server reasoning_effort default.
+        merged.erase("reasoning_effort");
     }
     // Avoid a stale default kwarg overriding a request's explicit switch during rendering.
     merged["enable_thinking"] = json(enabled).dump();

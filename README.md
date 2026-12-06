@@ -38,16 +38,16 @@
 
 *(If host RAM is ≤ 32 GB, remove `-lzm off -ot per_layer_token_embd=CPU` so default `-lzm auto` streams the 19.5 GiB FP8 PLE table lazily off NVMe SSD with ~1% throughput difference.)*
 
-### Official Qwen4 Sampling Parameters (Pre-configured in All Launchers)
+### Official Qwen4 Sampling Parameters & Auto Thinking
 
-All 6 `.bat` launchers ship with the official `Qwen/Qwen4-35B-A3B` **Thinking Mode** defaults enabled. For **Non-thinking Mode**, switch to the second row below:
+Patched `llama-kvmem-server.exe` defaults to **`--reasoning auto`** (detects Qwen4 thinking automatically, resolves per-request `reasoning_effort` across `xhigh`/`high`/`low`/`off`/`none` without Jinja conflicts, and automatically switches between both official `Qwen/Qwen4-35B-A3B` sampling profiles per request without hardcoding CLI `--temp`):
 
-| Mode | `--temp` | `--top-p` | `--top-k` | `--min-p` | `--presence-penalty` | `--repeat-penalty` | Thinking Switch |
+| Mode | `temperature` | `top_p` | `top_k` | `min_p` | `presence_penalty` | `repeat_penalty` | Thinking Switch |
 |---|---:|---:|---:|---:|---:|---:|---|
-| **Thinking (Default)** | `1.0` | `0.95` | `20` | `0.0` | `0.0` | `1.0` | **KVMem: `--enable-thinking` (required)** / Stock: `--reasoning auto` |
-| **Non-thinking (Direct)** | `0.7` | `0.80` | `20` | `0.0` | `1.5` | `1.0` | KVMem: `--no-think` / Stock: `--reasoning off` |
+| **Thinking (Default)** | `1.0` | `0.95` | `20` | `0.0` | `0.0` | `1.0` | Automatic (`--reasoning auto` default; or `--enable-thinking`) |
+| **Non-thinking (Direct)** | `0.7` | `0.80` | `20` | `0.0` | `1.5` | `1.0` | Per-request `reasoning_effort="off"/"none"`, `enable_thinking=false`, or `--no-think` |
 
-*(Note: `llama-kvmem-server.exe` defaults `enable_thinking=false` and injects it into Jinja kwargs; passing `--enable-thinking` prevents `Conflicting thinking settings: enable_thinking=false with reasoning_effort=xhigh` errors in frontends that send `reasoning_effort`.)*
+*(Stock `run_llamacpp_v2_dflash2.bat` explicitly passes Thinking Mode flags since stock `llama-server.exe` defaults to `temp=0.80, top_k=40, min_p=0.05`.)*
 
 ---
 
@@ -93,7 +93,7 @@ Qwen4-35B-A3B is uniquely well-matched to host-RAM KV offloading:
 
 ---
 
-## 3. Complete Engineering Report: 5 Real Bugs Found & Fixed
+## 3. Complete Engineering Report: 7 Real Bugs Found & Fixed
 
 Every bug below was caught by end-to-end hardware verification on RTX 5090 and patched cleanly:
 
@@ -104,6 +104,8 @@ Every bug below was caught by end-to-end hardware verification on RTX 5090 and p
 | 3 | **KVMem + `b13024` DFlash2**<br>`common/speculative.cpp:1256` | `b13024`'s new GPU-direct `use_dev_features` path (`add_embd_row`) did not copy `logical_pos` into `batch_inject.tokens[idx]`. | Switching from text turns to Vision M-RoPE turns left stale rows in `ctx_dft` (`X=99 > Y=93`, HTTP 500). | Propagated `batch_inject.tokens[idx].logical_pos = batch_in.tokens[row].logical_pos`. |
 | 4 | **KVMem + `b13024` Vision**<br>`tools/server/server-common.cpp:1590` | `oaicompat_chat_process_media` called `get_media_marker(false)` (per-call random token) while `kvmem-vision.cpp` initialized `mtmd` with `get_media_marker(true)`. | Every Vision request returned HTTP 400 (`number of media markers in text (0) does not match number of bitmaps (1)`). | Aligned `oaicompat_chat_process_media` to `get_media_marker(true)`. |
 | 5 | **KVMem + `qwen4exp` Built-in MTP**<br>`src/adapter/llama-memory-kvmem.cpp:5643` | `llama_kvmem_remove_logical(ctx_dft, ...)` routed independent native `qwen4exp` MTP contexts (`llama_memory_hybrid_idx`) into the target's KVMem store instead of trimming `ctx_dft`. | Built-in MTP crashed on verify (`X=93 > Y=91`, HTTP 500). | Checked whether `ctx` actually owns KVMem memory; independent native `llama_memory_hybrid_idx` MTP contexts now trim their own KV + `mem_idx` + recurrent state cleanly. |
+| 6 | **KVMem + `b13024` PEG Chat Parser**<br>`tools/llama-kvmem-server.cpp` | `b13024`'s `qwen3-coder.cpp` matches `<think>`, `</think>`, `<tool_call>` via token-aware PEG (`p.token(...)` checking `ctx.tokens[pos]`), while KVMem passed string-only `common_chat_input` with `LLAMA_TOKEN_NULL` tokens. | Neither `<think>` (`reasoning_content`) nor `<tool_call>` (`tool_calls`) was extracted in streaming or non-streaming frontends; raw XML tags leaked into `content`. | Tokenized `pp.generation_prompt` via `common_chat_input_tokenize(vocab, ...)` and fed `(piece, token_id)` pairs into `StreamChatOut`, `ResponsesStreamOut`, and `parse_assistant_output`. |
+| 7 | **KVMem Thinking & `reasoning_effort` Auto Mode**<br>`tools/kvmem-chat-template.h`, `tools/llama-kvmem-server.cpp` | Server defaulted `enable_thinking=false` and injected it alongside client `reasoning_effort` without auto-aligning `enable_thinking` or handling `"off"`. | Frontends sending `reasoning_effort=xhigh/high/low` (or `off` when thinking was on) hit Qwen4's strict Jinja exception (`Conflicting thinking settings`). | Auto-detected thinking from chat template (`--reasoning auto` default), auto-synced `enable_thinking` with `reasoning_effort` (`xhigh/high/low` → `true`, `off/none` → `false`), unlocking automatic per-request dual-mode Qwen4 sampling. |
 
 ---
 
@@ -179,7 +181,8 @@ Hardware: Single NVIDIA GeForce RTX 5090 (32,607 MiB VRAM), CUDA 13.2, VS2026 Bu
 │   ├── llama-memory-kvmem.{h,cpp}              # Dispatches qwen4exp + independent native MTP remove_logical
 │   └── ...
 ├── tools/
-│   ├── llama-kvmem-server.cpp                  # Added --ple/--shard, -ot, -lzm, DFlash2 n_max=7
+│   ├── llama-kvmem-server.cpp                  # --ple/--shard, -ot, -lzm, DFlash2 n_max=7, token-aware PEG, --reasoning auto
+│   ├── kvmem-chat-template.h                   # Auto reasoning_effort <-> enable_thinking alignment (zero Jinja conflicts)
 │   ├── kvmem-vision.cpp                        # b13024 get_media_marker() compatibility
 │   └── llama-kvmem-driver.cpp                  # b13024 common_chat_prompt_part::is_input()
 ├── kvmem/                                      # Upstream KVMem core (v0.20.poly1)

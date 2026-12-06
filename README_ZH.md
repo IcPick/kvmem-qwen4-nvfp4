@@ -38,16 +38,16 @@
 
 *(若主机内存 ≤ 32 GB，去掉脚本中的 `-lzm off -ot per_layer_token_embd=CPU`，即可走默认 `-lzm auto` 从 NVMe 懒加载 19.5 GiB FP8 PLE，速度差仅 ~1%。)*
 
-### Qwen4 官方推荐采样参数（已全部预置进启动脚本）
+### Qwen4 官方采样参数与全自动思考（`auto`）
 
-全部 6 个 `.bat` 启动脚本均已预置 `Qwen/Qwen4-35B-A3B` 官方推荐的**思考模式**默认参数；如需切换**非思考直答模式**，按第二行修改即可：
+魔改版 `llama-kvmem-server.exe` 默认开启 **`--reasoning auto`**（自动从 Qwen4 模板探测思考默认开，按每条请求的 `reasoning_effort` 在 `xhigh`/`high`/`low`/`off`/`none` 间无冲突自动联动，且无需命令行写死 `--temp`，自动在官方两套采样参数间按请求切换）：
 
-| 模式 | `--temp` | `--top-p` | `--top-k` | `--min-p` | `--presence-penalty` | `--repeat-penalty` | 思考开关 |
+| 模式 | `temperature` | `top_p` | `top_k` | `min_p` | `presence_penalty` | `repeat_penalty` | 思考切换方式 |
 |---|---:|---:|---:|---:|---:|---:|---|
-| **思考模式（默认）** | `1.0` | `0.95` | `20` | `0.0` | `0.0` | `1.0` | **KVMem：`--enable-thinking`（必加）** / 原版：`--reasoning auto` |
-| **非思考模式（直答）** | `0.7` | `0.80` | `20` | `0.0` | `1.5` | `1.0` | KVMem：`--no-think` / 原版：`--reasoning off` |
+| **思考模式（默认）** | `1.0` | `0.95` | `20` | `0.0` | `0.0` | `1.0` | 默认自动（`--reasoning auto`；或 `--enable-thinking`） |
+| **非思考模式（直答）** | `0.7` | `0.80` | `20` | `0.0` | `1.5` | `1.0` | 按请求传 `reasoning_effort="off"/"none"`、`enable_thinking=false` 或 `--no-think` |
 
-*(注：`llama-kvmem-server.exe` 默认 `enable_thinking=false` 并会注入 Jinja 模板参数；显式加上 `--enable-thinking` 可避免前端发送 `reasoning_effort=xhigh/high/low` 时触发 `Conflicting thinking settings` 报错。)*
+*(注：原版 `run_llamacpp_v2_dflash2.bat` 保留显式思考采样参数，因原版 `llama-server.exe` 默认值为 `temp=0.80, top_k=40, min_p=0.05`。)*
 
 ---
 
@@ -93,7 +93,7 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 
 ---
 
-## 3. 完整工程排障报告：实测捕获并修复的 5 项底层 Bug
+## 3. 完整工程排障报告：实测捕获并修复的 7 项底层 Bug
 
 以下 5 个问题均在 RTX 5090 端到端压测中定位并修复：
 
@@ -104,6 +104,8 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 | 3 | **KVMem + `b13024` DFlash2**<br>`common/speculative.cpp:1256` | `b13024` 新增的 GPU 直传 `use_dev_features` 路径（`add_embd_row`）未拷贝 `logical_pos` 到 `batch_inject.tokens[idx]`。 | 从纯文本切换至视觉 M-RoPE 回合时 `ctx_dft` 残留脏行（`X=99 > Y=93`，HTTP 500）。 | 补齐 `batch_inject.tokens[idx].logical_pos = batch_in.tokens[row].logical_pos`。 |
 | 4 | **KVMem + `b13024` 视觉**<br>`tools/server/server-common.cpp:1590` | `oaicompat_chat_process_media` 调用了 `get_media_marker(false)`（每次随机），而 `kvmem-vision.cpp` 初始化 `mtmd` 使用 `get_media_marker(true)`。 | 所有视觉请求均返回 HTTP 400（`media markers (0) != bitmaps (1)`）。 | 将 `oaicompat_chat_process_media` 统一对齐为 `get_media_marker(true)`。 |
 | 5 | **KVMem + `qwen4exp` 内置 MTP**<br>`src/adapter/llama-memory-kvmem.cpp:5643` | `llama_kvmem_remove_logical(ctx_dft, ...)` 将独立的原生 `qwen4exp` MTP 上下文（`llama_memory_hybrid_idx`）误路由至目标模型 KVMem，而非裁切 `ctx_dft`。 | 内置 MTP 在校验阶段崩溃（`X=93 > Y=91`，HTTP 500）。 | 判断 `ctx` 是否实际持有 KVMem 内存；独立原生 `llama_memory_hybrid_idx` MTP 上下文改为裁切自身 KV + `mem_idx` + 循环状态。 |
+| 6 | **KVMem + `b13024` PEG 聊天解析器**<br>`tools/llama-kvmem-server.cpp` | `b13024` 的 `qwen3-coder.cpp` 改用 token 级 PEG 匹配 `<think>`、`</think>`、`<tool_call>`（`p.token(...)` 校验 `ctx.tokens[pos]`），而 KVMem 传入的是空 token ID 的纯字符串 `common_chat_input`。 | 流式与非流式前端均无法识别思考块（`reasoning_content`）与工具调用（`tool_calls`），原始 XML 标签直接漏进 `content`。 | 使用 `common_chat_input_tokenize(vocab, ...)` 编码 `pp.generation_prompt`，并在 `StreamChatOut`、`ResponsesStreamOut` 与 `parse_assistant_output` 中全链路喂入 `(piece, token_id)`。 |
+| 7 | **KVMem 思考与 `reasoning_effort` 全自动模式**<br>`tools/kvmem-chat-template.h`、`tools/llama-kvmem-server.cpp` | 服务端默认 `enable_thinking=false` 并强行注入 Jinja，且未根据客户端 `reasoning_effort` 自动翻转或识别 `"off"`。 | 前端壳传 `reasoning_effort=xhigh/high/low`（或开思考时传 `"off"`）会触发 Qwen4 模板冲突报错（`Conflicting thinking settings`）。 | 增加 `--reasoning auto` 默认自动探测模板思考能力，自动对齐 `reasoning_effort` 与 `enable_thinking`（`xhigh/high/low`→`true`、`off/none`→`false`），同时恢复按请求自动切换官方双档采样。 |
 
 ---
 
@@ -179,7 +181,8 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 │   ├── llama-memory-kvmem.{h,cpp}              # qwen4exp 分发与独立原生 MTP remove_logical
 │   └── ...
 ├── tools/
-│   ├── llama-kvmem-server.cpp                  # 新增 --ple/--shard、-ot、-lzm、DFlash2 n_max=7
+│   ├── llama-kvmem-server.cpp                  # --ple/--shard、-ot、-lzm、DFlash2 n_max=7、token 级 PEG、--reasoning auto
+│   ├── kvmem-chat-template.h                   # reasoning_effort 与 enable_thinking 自动无冲突联动
 │   ├── kvmem-vision.cpp                        # b13024 get_media_marker() 兼容
 │   └── llama-kvmem-driver.cpp                  # b13024 common_chat_prompt_part::is_input()
 ├── kvmem/                                      # 上游 KVMem 核心（v0.20.poly1）

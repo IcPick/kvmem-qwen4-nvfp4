@@ -192,9 +192,10 @@ static void print_usage(const char * argv0) {
             "  --chat-template TEMPLATE   override model chat template (Jinja text)\n"
             "  --chat-template-file PATH  load a Jinja template file\n"
             "  --chat-template-kwargs JSON  default template arguments\n"
-            "  --reasoning-effort LEVEL   template effort; default uses template default, none disables thinking\n"
-            "  --enable-thinking          Qwen thinking on (default off; request can override)\n"
-            "  --no-think                 force thinking off\n"
+            "  --reasoning-effort LEVEL   template effort; default uses template default, none/off disables thinking\n"
+            "  --reasoning MODE           thinking mode: auto (detect from template), on, or off (default auto)\n"
+            "  --enable-thinking          force thinking on by default (request can override)\n"
+            "  --no-think                 force thinking off by default (request can override)\n"
             "  --reasoning-budget N       thinking token budget: -1 unlimited, 0 end immediately,\n"
             "                            N>0 force </think> after N think tokens (default -1)\n"
             "  --reasoning-budget-message MSG  injected before forced </think> (default none)\n"
@@ -408,15 +409,48 @@ static common_params_sampling make_chat_sampling(
     return sp;
 }
 
+static common_chat_parser_params make_chat_parser_params(
+        const common_chat_params & chat,
+        const llama_vocab * vocab) {
+    common_chat_parser_params pp(chat);
+    if (vocab) {
+        pp.generation_prompt = common_chat_input_tokenize(vocab, chat.generation_prompt);
+    }
+    if (!chat.parser.empty()) {
+        pp.parser = chat.parser;
+    }
+    return pp;
+}
+
+static common_chat_input make_chat_input_from_tokens(
+        const llama_vocab * vocab,
+        const std::vector<llama_token> & gen,
+        const std::string & content) {
+    if (!vocab) {
+        return common_chat_input(content);
+    }
+    common_chat_input in;
+    for (llama_token id : gen) {
+        in.append(token_piece(vocab, id), id);
+    }
+    if (in.size() > content.size()) {
+        in.truncate(content.size());
+    }
+    if (in.text != content) {
+        return common_chat_input_tokenize(vocab, content);
+    }
+    return in;
+}
+
 static common_chat_msg parse_assistant_output(
         const std::string & content,
+        const std::vector<llama_token> & gen,
+        const llama_vocab * vocab,
         const common_chat_params & chat) {
     try {
-        common_chat_parser_params pp(chat);
-        if (!chat.parser.empty()) {
-            pp.parser = chat.parser;
-        }
-        common_chat_msg msg = common_chat_parse(common_chat_input(content), false, pp);
+        common_chat_parser_params pp = make_chat_parser_params(chat, vocab);
+        common_chat_input in = make_chat_input_from_tokens(vocab, gen, content);
+        common_chat_msg msg = common_chat_parse(in, false, pp);
         if (msg.role.empty()) {
             msg.role = "assistant";
         }
@@ -581,7 +615,7 @@ static json chat_diff_to_delta(const common_chat_msg_diff & diff) {
 // `json` here is the server's nlohmann type, not upstream common_json.
 struct ResponsesStreamOut {
     common_chat_msg prev;
-    std::string acc;
+    common_chat_input acc_in;
     std::vector<std::string> tc_ids;
     std::string request_id;
     KvMemResponsesStreamState state;
@@ -589,19 +623,15 @@ struct ResponsesStreamOut {
 
     common_chat_parser_params pp;
 
-    ResponsesStreamOut(const common_chat_params & chat, const std::string & id)
+    ResponsesStreamOut(const common_chat_params & chat, const llama_vocab * vocab, const std::string & id)
         : request_id(id) {
-        pp = common_chat_parser_params(chat);
-        if (!chat.parser.empty()) {
-            pp.parser = chat.parser;
-        }
+        pp = make_chat_parser_params(chat, vocab);
     }
 
-    std::vector<std::string> set_text(const std::string & text, bool partial) {
-        acc = text;
+    std::vector<std::string> parse_current(bool partial) {
         std::vector<std::string> events;
         try {
-            common_chat_msg msg = common_chat_parse(common_chat_input(acc), partial, pp);
+            common_chat_msg msg = common_chat_parse(acc_in, partial, pp);
             if (msg.empty() && partial) {
                 return events;
             }
@@ -625,29 +655,40 @@ struct ResponsesStreamOut {
         }
         return events;
     }
+
+    std::vector<std::string> append_token(llama_token id, const std::string & piece, size_t max_bytes, bool partial) {
+        acc_in.append(piece, id);
+        if (acc_in.size() > max_bytes) {
+            acc_in.truncate(max_bytes);
+        }
+        return parse_current(partial);
+    }
+
+    std::vector<std::string> flush(size_t max_bytes) {
+        if (acc_in.size() > max_bytes) {
+            acc_in.truncate(max_bytes);
+        }
+        return parse_current(false);
+    }
 };
 
 struct StreamChatOut {
     common_chat_parser_params pp;
     common_chat_msg prev;
-    std::string acc;
+    common_chat_input acc_in;
     std::vector<std::string> tc_ids;
     std::string request_id;
     int n_id = 0;
     int n_tc_delta = 0;
 
-    StreamChatOut(const common_chat_params & chat, const std::string & id) : request_id(id) {
-        pp = common_chat_parser_params(chat);
-        if (!chat.parser.empty()) {
-            pp.parser = chat.parser;
-        }
+    StreamChatOut(const common_chat_params & chat, const llama_vocab * vocab, const std::string & id) : request_id(id) {
+        pp = make_chat_parser_params(chat, vocab);
     }
 
-    std::vector<json> set_text(const std::string & text, bool partial) {
-        acc = text;
+    std::vector<json> parse_current(bool partial) {
         std::vector<json> chunks;
         try {
-            common_chat_msg msg = common_chat_parse(common_chat_input(acc), partial, pp);
+            common_chat_msg msg = common_chat_parse(acc_in, partial, pp);
             if (msg.empty() && partial) {
                 return chunks;
             }
@@ -675,6 +716,21 @@ struct StreamChatOut {
             }
         }
         return chunks;
+    }
+
+    std::vector<json> append_token(llama_token id, const std::string & piece, size_t max_bytes, bool partial) {
+        acc_in.append(piece, id);
+        if (acc_in.size() > max_bytes) {
+            acc_in.truncate(max_bytes);
+        }
+        return parse_current(partial);
+    }
+
+    std::vector<json> flush(size_t max_bytes) {
+        if (acc_in.size() > max_bytes) {
+            acc_in.truncate(max_bytes);
+        }
+        return parse_current(false);
     }
 
     const char * finish_reason(bool hit_limit) const {
@@ -934,6 +990,7 @@ int main(int argc, char ** argv) {
     bool template_set = false;
     std::string template_source;
     json template_defaults = json::object();
+    bool enable_thinking_explicit = false;
     bool mmproj_gpu = true;
     int image_min_tokens = -1, image_max_tokens = -1;
     float video_fps = 2.0f;
@@ -1208,10 +1265,26 @@ int main(int argc, char ** argv) {
             template_defaults["chat_template_kwargs"] = kw;
         } else if (eq(arg, "--reasoning-effort")) {
             template_defaults["reasoning_effort"] = need(arg);
+        } else if (eq(arg, "--reasoning") || eq(arg, "-rea")) {
+            const std::string mode = need(arg);
+            if (mode == "auto") {
+                enable_thinking_explicit = false;
+            } else if (mode == "on" || mode == "true" || mode == "1") {
+                st.enable_thinking_default = true;
+                enable_thinking_explicit = true;
+            } else if (mode == "off" || mode == "false" || mode == "0") {
+                st.enable_thinking_default = false;
+                enable_thinking_explicit = true;
+            } else {
+                fprintf(stderr, "invalid --reasoning mode '%s' (expected auto, on, or off)\n", mode.c_str());
+                return 1;
+            }
         } else if (eq(arg, "--enable-thinking")) {
             st.enable_thinking_default = true;
+            enable_thinking_explicit = true;
         } else if (eq(arg, "--no-think")) {
             st.enable_thinking_default = false;
+            enable_thinking_explicit = true;
         } else if (eq(arg, "--reasoning-budget")) {
             const char * value = need(arg);
             std::string err;
@@ -1531,6 +1604,20 @@ int main(int argc, char ** argv) {
     } catch (const std::exception & e) {
         fprintf(stderr, "invalid chat template: %s\n", e.what());
         return 1;
+    }
+    if (!enable_thinking_explicit &&
+        !template_defaults.contains("reasoning_effort") &&
+        !(template_defaults.contains("chat_template_kwargs") &&
+          template_defaults["chat_template_kwargs"].is_object() &&
+          (template_defaults["chat_template_kwargs"].contains("enable_thinking") ||
+           template_defaults["chat_template_kwargs"].contains("reasoning_effort")))) {
+        try {
+            if (common_chat_templates_support_enable_thinking(st.tmpls.get())) {
+                st.enable_thinking_default = true;
+                st.template_kwargs["enable_thinking"] = "true";
+            }
+        } catch (const std::exception &) {
+        }
     }
 
     llama_context_params cparams = llama_context_default_params();
@@ -2601,7 +2688,7 @@ int main(int argc, char ** argv) {
         int n_cache_hit = 0;
         auto emit_json = [&](const std::string & content, const std::vector<llama_token> & gen, bool hit_limit) {
             const int n_gen = int(gen.size());
-            common_chat_msg msg = parse_assistant_output(content, formatted);
+            common_chat_msg msg = parse_assistant_output(content, gen, vocab, formatted);
             std::vector<std::string> tc_ids;
             int n_id = 0;
             msg.set_tool_call_ids(tc_ids, [&n_id, &request_id]() {
@@ -2740,7 +2827,7 @@ int main(int argc, char ** argv) {
                         return false;
                     };
                     if (is_responses) {
-                        responses.emplace(formatted, request_id);
+                        responses.emplace(formatted, vocab, request_id);
                     }
                     const bool stream_open = is_responses
                         ? [&] {
@@ -2789,7 +2876,7 @@ int main(int argc, char ** argv) {
 
                     std::vector<llama_token> gen;
                     std::string content;
-                    StreamChatOut sco(formatted, request_id);
+                    StreamChatOut sco(formatted, vocab, request_id);
                     bool aborted = false;
                     if (spec_stream) {
                         const auto gst = kvmem_spec_generate(st.ctx, st.model, st.spec, toks, max_tokens, sparams,
@@ -2798,13 +2885,13 @@ int main(int argc, char ** argv) {
                                 content += piece;
                                 emit_gen_wall((int) gen.size(), false);
                                 if (is_responses) {
-                                    for (const std::string & ev : responses->set_text(content, true)) {
+                                    for (const std::string & ev : responses->append_token(id, piece, content.size(), true)) {
                                         if (!send_raw(ev)) {
                                             break;
                                         }
                                     }
                                 } else {
-                                    auto deltas = sco.set_text(content, true);
+                                    auto deltas = sco.append_token(id, piece, content.size(), true);
                                     for (size_t i = 0; i < deltas.size(); ++i) {
                                         const json * ts = timings_per_token && i + 1 == deltas.size() ? &*timings : nullptr;
                                         send(stream_choice_chunk(cid, st.model_name, created, deltas[i], nullptr, ts).dump());
@@ -2866,13 +2953,13 @@ int main(int argc, char ** argv) {
                             ++request_metrics->stats.decode_calls;
                             emit_gen_wall((int) gen.size(), false, sampled_us);
                             if (is_responses) {
-                                for (const std::string & ev : responses->set_text(content, !hit_stop)) {
+                                for (const std::string & ev : responses->append_token(id, piece, content.size(), !hit_stop)) {
                                     if (!send_raw(ev)) {
                                         break;
                                     }
                                 }
                             } else {
-                                auto deltas = sco.set_text(content, !hit_stop);
+                                auto deltas = sco.append_token(id, piece, content.size(), !hit_stop);
                                 for (size_t i = 0; i < deltas.size(); ++i) {
                                     const json * ts = timings_per_token && i + 1 == deltas.size() ? &*timings : nullptr;
                                     send(stream_choice_chunk(cid, st.model_name, created, deltas[i], nullptr, ts).dump());
@@ -2893,7 +2980,7 @@ int main(int argc, char ** argv) {
                         if (is_responses) {
                             // The non-partial parse turns accumulated text into the final diffs;
                             // the *.done sequence then closes every block the stream opened.
-                            for (const std::string & ev : responses->set_text(content, false)) {
+                            for (const std::string & ev : responses->flush(content.size())) {
                                 if (!send_raw(ev)) {
                                     break;
                                 }
@@ -2915,7 +3002,7 @@ int main(int argc, char ** argv) {
                             return true;
                         }
                         const bool hit_limit = (int) gen.size() >= max_tokens;
-                        auto flush_deltas = sco.set_text(content, false);
+                        auto flush_deltas = sco.flush(content.size());
                         for (size_t i = 0; i < flush_deltas.size(); ++i) {
                             const json * ts = timings_per_token && i + 1 == flush_deltas.size() ? &*timings : nullptr;
                             send(stream_choice_chunk(cid, st.model_name, created, flush_deltas[i], nullptr, ts).dump());
@@ -2956,7 +3043,7 @@ int main(int argc, char ** argv) {
                     if (is_responses) {
                         // The non-partial parse turns accumulated text into the final diffs;
                         // the *.done sequence then closes every block the stream opened.
-                        for (const std::string & ev : responses->set_text(content, false)) {
+                        for (const std::string & ev : responses->flush(content.size())) {
                             if (!send_raw(ev)) {
                                 break;
                             }
@@ -2978,7 +3065,7 @@ int main(int argc, char ** argv) {
                         return true;
                     }
                     const bool hit_limit = (int) gen.size() >= max_tokens;
-                    auto flush_deltas = sco.set_text(content, false);
+                    auto flush_deltas = sco.flush(content.size());
                     for (size_t i = 0; i < flush_deltas.size(); ++i) {
                         const json * ts = timings_per_token && i + 1 == flush_deltas.size() ? &*timings : nullptr;
                         send(stream_choice_chunk(cid, st.model_name, created, flush_deltas[i], nullptr, ts).dump());
