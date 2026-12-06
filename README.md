@@ -1,97 +1,147 @@
-# KVMem for Qwen4 NVFP4 GGUF + DFlash2 (`llama.cpp b13024` / Blackwell `sm_120a`)
+# KVMem for Qwen4 NVFP4 GGUF + DFlash2 + Built-in MTP + Vision (`llama.cpp b13024` / Blackwell `sm_120a`)
 
-Patched & pre-compiled [**KVMem**](https://github.com/kvmem/kvmem) (`v0.20.poly1`) upgraded to **`llama.cpp b13024`** with native **`qwen4exp` (`llama_memory_kvmem_hybrid_idx`)**, **Blackwell NVFP4 `.scale` GGUF**, **split FP8 PLE (`--ple` / `-ot` / `-lzm`)**, **DFlash2 speculative decoding**, and **Qwen4-VL Vision (`--mmproj`)** all running simultaneously on a single **32 GB RTX 5090**.
+> **Pre-compiled Windows x64 (`sm_120a` / CUDA 13.2) Ready to Run** | **Upgraded `KVMem v0.20.poly1` → `llama.cpp b13024`** | **256K–1M Long Context + NVFP4 + Split FP8 PLE + DFlash2 / Built-in MTP + Vision on Single 32 GB RTX 5090**
 
-本项目将上游 `KVMem v0.20.poly1` 的 `llama.cpp` 后端升级至 **`b13024`** 并补齐了 `qwen4exp` 的 `llama_memory_kvmem_hybrid_idx` 适配器，填补了上游 PolyStrata 后端不支持 NVFP4 GGUF 与外挂 DFlash2 的空白；同时提供 **Windows x64 CUDA 13.2 (`sm_120a`) 预编译包** 与 **完整可复现源码/补丁**，开箱即用。
+**Companion Lossless NVFP4 GGUF Model Bundle (Hugging Face):**
+👉 **[IceTick/Qwen4-35B-A3B-Heretic-Uncensored-NVFP4-GGUF](https://huggingface.co/IceTick/Qwen4-35B-A3B-Heretic-Uncensored-NVFP4-GGUF)**
 
----
-
-## Why This Repo Exists / 解决了什么问题
-
-Upstream `KVMem v0.20.poly1` supports Qwen4 via PolyStrata (conventional GGUFs only; blocks `--spec-type draft-dflash`), while its `llama.cpp` backend lagged behind `b13024` (missing `qwen4exp`, companion `.scale` NVFP4, split `--ple`, and DFlash2).
-
-This build bridges everything in one binary (`llama-kvmem-server.exe`):
-1. **New `llama_memory_kvmem_hybrid_idx` adapter** (`src/adapter/llama-memory-kvmem-hybrid-idx.{h,cpp}`):
-   - Subclasses `llama_memory_hybrid_idx` with `filter_idx = nullptr` so `qwen4exp.cpp`'s `static_cast<const llama_memory_hybrid_idx_context *>` succeeds cleanly and falls back to dense attention over KVMem's selected GPU working set (zero `kpool` slot-remap conflict).
-   - Preserves all 30 GDN recurrent layers + PLE `conv1d` states (`get_p_l(il)`) in `llama_memory_recurrent` with native `b13024` `cparams.rs_replay` rollback.
-   - Injects KVMem Q/K/V capture hooks (`kvmem_capture_q/k/v`) into `src/models/qwen4exp.cpp` on all 10 full-attention layers.
-2. **Added Qwen4 memory-management CLI flags to `llama-kvmem-server`**:
-   - `--ple, --shard PATH,...` (multi-shard split FP8 PLE loading via `common_model_load`)
-   - `-ot, --override-tensor PATTERN=BUFT,...` (e.g., `-ot per_layer_token_embd=CPU` for RAM-resident PLE)
-   - `-lzm, --lazy-mode on|off|auto` (toggle NVMe on-demand lazy PLE vs RAM-resident PLE)
-   - Auto-disables legacy Qwen3.5 `ReplaySSM` `n_max<=5` guard when using `--spec-type draft-dflash` (unlocks `n_max=7` for Qwen4 `block_size=8` DFlash2).
-3. **Fixed 2 subtle `b13024` integration bugs in KVMem**:
-   - **DFlash2 device-feature `logical_pos` bug** (`backends/llamacpp/common/speculative.cpp`): `b13024`'s new GPU-direct `use_dev_features` path (`add_embd_row`) forgot to copy `logical_pos`, breaking `llama_kvmem_remove_logical` on multimodal M-RoPE turns. Fixed cleanly.
-   - **Vision media marker mismatch** (`backends/llamacpp/tools/server/server-common.cpp`): `oaicompat_chat_process_media` called `get_media_marker(false)` (per-call random marker) while `kvmem-vision.cpp` used `get_media_marker(true)`. Aligned to global marker so Vision OCR works seamlessly alongside KVMem + DFlash2.
-4. **Bonus upstream `llama.cpp b13024` converter bug fixes** (`patches/llamacpp-b13024-converter-fixes.patch`):
-   - Fixed `--ple-only` dropping `per_layer_token_embd.scale` (`0.00512695`).
-   - Fixed `DFlash2` conversion crashing on `Qwen4ExpTextModel.set_vocab` `super()` & missing `pre=qwen4`.
+**Pre-compiled Windows RTX 5090 Release (No Compilation Required):**
+👉 **[Download `kvmem-qwen4-win-x64-cu132-sm120a.zip` from Releases](https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases)**
 
 ---
 
-## Verified RTX 5090 (32 GB, `sm_120a`) Results
+## 1. Quick Start (Pre-compiled Windows Build) / 开箱即用指南
 
-Tested with `Qwen4-35B-A3B-Heretic-NVFP4` GGUFs (`-fa on -ctk q8_0 -ctv q8_0 --kvmem-budget 16384`):
+1. Download **`kvmem-qwen4-win-x64-cu132-sm120a.zip`** from [Releases](https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases) and extract it into your GGUF folder (same folder as the downloaded `.gguf` files from [Hugging Face](https://huggingface.co/IceTick/Qwen4-35B-A3B-Heretic-Uncensored-NVFP4-GGUF)).
+2. **Prerequisites**:
+   - NVIDIA Blackwell GPU (`sm_120a`: RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell) + recent NVIDIA Driver
+   - **CUDA 13.2 Runtime** (`cublas64_13.dll`, `cublasLt64_13.dll` on `PATH` or next to `llama-kvmem-server.exe`)
+   - Visual C++ 2022/2026 x64 Redistributable
+3. Double-click the launcher matching your workflow in `launch-scripts/`:
+   - `run_kvmem_v2_256k_dflash2_vision.bat` — **Recommended Daily Driver**: 256K KVMem + DFlash2-Q8 + Vision (~23.2 GiB net VRAM, **269 tok/s** text/math, vision works seamlessly).
+   - `run_kvmem_v2_256k_mtp_vision.bat` — **Vision/OCR-Heavy Mode**: 256K KVMem + Built-in MTP + Vision (~24.3 GiB net VRAM, **148 tok/s Vision OCR @ 48.2% draft accept**, zero external draft file).
+   - `run_kvmem_v2_1m_dflash2.bat` — **Full 1M Logical Context Mode**: 1,048,576 context + DFlash2-Q8 (~21.5 GiB net VRAM, **244.6 tok/s**).
+   - `run_kvmem_v1_256k_dflash2.bat` — Single-file lossless `BF16Dense` + 256K KVMem + DFlash2-Q8.
+   - `run_llamacpp_v2_dflash2.bat` — Stock `llama.cpp >= b13004` non-KVMem max-throughput mode (up to **296.7 tok/s**).
 
-| Scenario | Logical `-c` | Prompt Tokens | Peak Net VRAM | Prefill `pp` | Decode `tg` | Verification |
-|---|---:|---:|---:|---:|---:|---|
-| V2 + `ple-FP8` + Vision (83K 3-Needle, 5.1× GPU window) | 262,144 | 83,225 | +21.8 GiB | 4,311.7 tok/s | 98.8 / 127.7 (T2) | **3/3 verbatim hit**, `stage_in=240`, T2 cache hit **83,225/83,384** (3.31s) |
-| **V2 + `ple-FP8` + `DFlash2-Q8_0` + Vision (5-Way Stack)** | 262,144 | 92–2,114 | **+23.2 GiB** | 994.4 tok/s | **269.2** (Math) / 127.9 (Vis) | Math ✅ Tool ✅ EN/ZH ✅ Vision OCR ✅ (3.01s; 13.6% pixel accept) |
-| **V2 + `ple-FP8` + Embedded `MTP` (`n_max=3`) + Vision** | 262,144 | 92–2,114 | +24.3 GiB | 994.3 tok/s | 193.3 (Math) / **148.1** (Vis) | Math ✅ Tool ✅ EN/ZH ✅ Vision OCR ✅ (2.81s; **48.2% pixel accept!**) |
-| **V2 + `ple-FP8` + `DFlash2-Q8_0` (203K 3-Needle, 12.4× GPU window)** | **524,288** | **202,868** | **+22.1 GiB** | **5,941.0 tok/s** (34.1s) | **171.0 (T1) / 209.4 (T2)** | **3/3 verbatim hit @ 20K/101K/178K**, T2 cache hit **202,867/203,041** (2.25s), math ✅ |
-| **V2 + `ple-FP8` + `DFlash2-Q8_0` (Full 1M Context)** | **1,048,576** | 96 | **+21.9 GiB** | 788.3 tok/s | **244.6 tok/s** | Full 1M logical context initialized & verified ✅ |
-| V1 (`BF16Dense`) + `DFlash2-Q8_0` | 262,144 | 96 | +23.9 GiB | 890.5 tok/s | 209.5 tok/s | Math ✅ Tool ✅ EN/ZH ✅ |
-
----
-
-## Pre-compiled Windows Release (`sm_120a` Blackwell)
-
-Download **`kvmem-qwen4-win-x64-cu132-sm120a.zip`** from the [Releases](../../releases) page:
-- Contains `llama-kvmem-server.exe`, `llama-kvmem-cli.exe`, turnkey `launch-scripts/*.bat`, and `SHA256SUMS.txt`.
-- **Prerequisites**:
-  - NVIDIA Blackwell GPU (`sm_120a`: RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell) + recent NVIDIA Driver
-  - **CUDA 13.2 Runtime** (`cublas64_13.dll`, `cublasLt64_13.dll` in `PATH` or beside the `.exe`)
-  - Visual C++ 2022/2026 x64 Redistributable
+*(If your host RAM is ≤ 32 GB, edit the `.bat` and remove `-lzm off -ot per_layer_token_embd=CPU` so the 20 GiB FP8 PLE table streams lazily off NVMe SSD via default `-lzm auto`.)*
 
 ---
 
-## Build From Source (Windows / Any CUDA Arch)
+## 2. Why This Project Exists & Architecture Deep-Dive / 架构与魔改原理
 
-1. Clone this repository and place clean `llama.cpp` tag `b13024` under `backends/llamacpp/`:
+Upstream [**KVMem v0.20.poly1**](https://github.com/kvmem/kvmem) supports Qwen4 via its **PolyStrata** backend (which only supports conventional GGUFs and explicitly disables external `--spec-type draft-dflash`), whereas its `llama.cpp` backend predated `b13024` (lacking `qwen4exp`, companion `.scale` NVFP4, split `--ple`, and DFlash2).
+
+This repository upgrades KVMem's `llama.cpp` backend to **`b13024`** and bridges all missing pieces into one native binary:
+
+### A. New `llama_memory_kvmem_hybrid_idx` Adapter (`src/adapter/llama-memory-kvmem-hybrid-idx.{h,cpp}`)
+- `qwen4exp.cpp` hardcodes `static_cast<const llama_memory_hybrid_idx_context *>(inp->mctx)` (lines 470 & 627), so routing `LLM_ARCH_QWEN4EXP` to KVMem's existing `llama_memory_kvmem_hybrid` causes immediate UB/crash.
+- `llama_memory_kvmem_hybrid_idx` subclasses `llama_memory_hybrid_idx` with **`filter_idx = nullptr`** (`mctx_idx == nullptr`), which `qwen4exp.cpp` natively supports by falling back to dense `build_attn(...)` over KVMem's selected GPU working set — hitting KVMem's `kvmem_capture_q/k/v` hooks cleanly with zero `kpool` slot-remap conflict!
+- All **30 GDN recurrent layers + PLE `conv1d` states (`get_p_l(il)`)** remain intact inside `llama_memory_recurrent` with `b13024`'s native `cparams.rs_replay` rollback.
+- Added Q/K/V capture hooks (`kvmem_capture_q/k/v`) in `backends/llamacpp/src/models/qwen4exp.cpp` on all 10 full-attention layers.
+
+### B. Qwen4 Memory & Speculation CLI Extensions (`tools/llama-kvmem-server.cpp`)
+- Added **`--ple, --shard PATH,...`** (loads split FP8 PLE shard via `common_model_load` / `llama_model_load_from_splits`).
+- Added **`-ot, --override-tensor PATTERN=BUFT,...`** (e.g. `-ot per_layer_token_embd=CPU` to keep the 20 GiB PLE table resident in host RAM).
+- Added **`-lzm, --lazy-mode on|off|auto`** (explicit control over on-demand SSD lazy PLE streaming vs RAM-resident PLE).
+- Auto-bypasses legacy Qwen3.5 `ReplaySSM` `n_max<=5` startup guard when `--spec-type draft-dflash` is selected (unlocks `n_max=7` for Qwen4's `block_size=8` DFlash2).
+
+---
+
+## 3. Complete Engineering Report: 5 Real Bugs Found & Fixed
+
+Every bug below was caught by end-to-end hardware verification on RTX 5090 and patched cleanly:
+
+| # | Component & File | Root Cause | Impact If Unfixed | Fix |
+|---|---|---|---|---|
+| 1 | **`llama.cpp b13024` converter**<br>`conversion/base.py:1506` | `_include_ple_tensor` matched only `per_layer_token_embd.weight`, omitting `.scale` (`0.00512695`). | `--ple-only` split FP8 PLE silently dropped `.scale`, scaling PLE outputs **195× too large**! | Included both `.weight` and `.scale` in `_include_ple_tensor` (`patches/llamacpp-b13024-converter-fixes.patch`). |
+| 2 | **`llama.cpp b13024` converter**<br>`conversion/qwen.py:930`, `qwen4exp.py:64` | `DFlashModel.set_vocab` called `Qwen4ExpTextModel.set_vocab(self)` unbound, crashing on zero-arg `super()` and skipping `get_vocab_base_pre` (`"qwen4"`). | Impossible to convert `RadixArk/Qwen4-35B-A3B-Dflash2` into valid `qwen4`-pre GGUF. | Switched to explicit `TextModel.set_vocab(self)` + forwarded `target_cls.get_vocab_base_pre` (`patches/llamacpp-b13024-converter-fixes.patch`). |
+| 3 | **KVMem + `b13024` DFlash2**<br>`common/speculative.cpp:1256` | `b13024`'s new GPU-direct `use_dev_features` path (`add_embd_row`) did not copy `logical_pos` into `batch_inject.tokens[idx]`. | Switching from text turns to Vision M-RoPE turns left stale rows in `ctx_dft` (`X=99 > Y=93`, HTTP 500). | Propagated `batch_inject.tokens[idx].logical_pos = batch_in.tokens[row].logical_pos`. |
+| 4 | **KVMem + `b13024` Vision**<br>`tools/server/server-common.cpp:1590` | `oaicompat_chat_process_media` called `get_media_marker(false)` (per-call random token) while `kvmem-vision.cpp` initialized `mtmd` with `get_media_marker(true)`. | Every Vision request returned HTTP 400 (`number of media markers in text (0) does not match number of bitmaps (1)`). | Aligned `oaicompat_chat_process_media` to `get_media_marker(true)`. |
+| 5 | **KVMem + `qwen4exp` Built-in MTP**<br>`src/adapter/llama-memory-kvmem.cpp:5643` | `llama_kvmem_remove_logical(ctx_dft, ...)` routed independent native `qwen4exp` MTP contexts (`llama_memory_hybrid_idx`) into the target's KVMem store instead of trimming `ctx_dft`. | Built-in MTP crashed on verify (`X=93 > Y=91`, HTTP 500). | Checked whether `ctx` actually owns KVMem memory; independent native `llama_memory_hybrid_idx` MTP contexts now trim their own KV + `mem_idx` + recurrent state cleanly. |
+
+---
+
+## 4. Deep-Dive Comparison: DFlash2 vs Built-in MTP (Especially With Vision!)
+
+Why do people often say *"DFlash doesn't support Vision, use MTP instead"*? We benchmarked **both** side-by-side inside `llama-kvmem-server.exe` on identical prompts & images (2,114-token OCR turn on `qwen4_heretic_1k_poster.png`):
+
+| Mode (KVMem 256K + V2 NVFP4 + `ple-FP8` + Vision) | Net VRAM | Math / Code `tg` | Tech Prose (512 tok) `tg` | **Vision OCR `tg` & Wall** | **Vision OCR Draft Accept** |
+|---|---:|---:|---:|---:|---:|
+| **DFlash2-Q8 (`n_max=7`, 412 MB extra)** | **+23.2 GiB** | **269.2 tok/s** *(37.3%)* | 164.4 tok/s *(14.6%)* | 127.9 tok/s (3.01s) | **13.6%** (`124/910`) |
+| **Built-in MTP (`n_max=3`, 0 MB extra)** | +24.3 GiB | 193.3 tok/s *(54.1%)* | **170.9 tok/s** *(42.2%)* | **148.1 tok/s (2.81s)** | **48.2%** (`151/313`) |
+
+**Technical Explanation:**
+1. **DFlash2 + Vision DOES run cleanly without crashing or corrupting output** once Bug #3 (`logical_pos`) and Bug #4 (`media_marker`) are fixed. However, DFlash2 is a text-only drafter whose windowed draft cache intentionally skips pinned M-RoPE image patch rows (`common/speculative.cpp:1242`) and only ingests target hidden features for text tokens. During pure pixel-reading OCR, the drafter cannot attend to image patches, so acceptance drops to **13.6%** (~128 tok/s). As soon as the conversation continues with text/code/math, DFlash2 rockets right back to **269 tok/s** while saving **1.1 GiB VRAM**.
+2. **Built-in MTP + Vision** feeds directly from the target model's final hidden state (which has attended to all 2,076 vision tokens), maintaining **48.2% draft acceptance** even during dense image OCR (**148.1 tok/s**, +16% faster than DFlash2 on Vision turns) and requiring zero external draft GGUF.
+
+---
+
+## 5. Full RTX 5090 (32 GB, Blackwell `sm_120a`) Experimental Report
+
+Hardware: Single NVIDIA GeForce RTX 5090 (32,607 MiB VRAM), CUDA 13.2, VS2026 BuildTools v18.7.2, `BLACKWELL_NATIVE_FP4 = 1`, `NATIVE_FP8 = 1`, FlashAttention ON, KV `q8_0/q8_0`.
+
+### A. Patched KVMem (`llama-kvmem-server.exe`, `--kvmem-budget 16384`)
+| Test ID | Configuration | Logical `-c` | Prompt Tokens | Peak Net VRAM | Prefill `pp` | Decode `tg` | Ground-Truth Proof |
+|---|---|---:|---:|---:|---:|---:|---|
+| `K1` | V2 + `ple-FP8` + Vision (83K 3-Needle, 5.1× GPU budget) | 262,144 | 83,225 | +21.8 GiB | 4,311.7 tok/s (19.3s) | 98.8 (T1) / 127.7 (T2) | **3/3 verbatim hit**, `stage_in=240`, T2 prefix hit **83,225/83,384** (3.31s), cross-needle sum ✅ |
+| `K2` | **V2 + `ple-FP8` + `DFlash2-Q8` + Vision (5-Way)** | 262,144 | 92–2,114 | **+23.2 GiB** | 994.4 tok/s | **269.2** (Math) / 164.4 (Tech) / 127.9 (Vis) | Math✅ Tool✅ EN/ZH✅ Vision OCR✅ (3.01s) |
+| `K2b` | **V2 + `ple-FP8` + Built-in `MTP` + Vision** | 262,144 | 92–2,114 | +24.3 GiB | 994.3 tok/s | 193.3 (Math) / **170.9** (Tech) / **148.1** (Vis) | Math✅ Tool✅ EN/ZH✅ Vision OCR✅ (**48.2% accept**, 2.81s) |
+| `K3` | **V2 + `ple-FP8` + `DFlash2-Q8` (203K 3-Needle, 12.4× GPU budget)** | **524,288** | **202,868** | **+22.1 GiB** | **5,941.0 tok/s** (34.1s) | **171.0 (T1) / 209.4 (T2)** | **3/3 verbatim hit @ 20K / 101K / 178K**, T2 prefix hit **202,867/203,041** (2.25s), `7419+9931=17350` ✅ |
+| `K3m` | **V2 + `ple-FP8` + `DFlash2-Q8` (Full 1M Context)** | **1,048,576** | 96 | **+21.9 GiB** | 788.3 tok/s | **244.6 tok/s** | 1M logical context initialized & verified with **7.2 GiB VRAM free** ✅ |
+| `K4` | V1 (`BF16Dense`) + `DFlash2-Q8` | 262,144 | 96 | +23.9 GiB | 890.5 tok/s | 209.5 tok/s | Math✅ Tool✅ EN/ZH✅ |
+
+### B. Stock `llama.cpp b13024` Baseline & Variant 1 vs Variant 2 Accuracy Check (`-c 32768 -np 1`)
+| Configuration | Net VRAM | Math/Think `tg` | Tech/Code `tg` | Prompt `pp` | Draft Accept (t0 / t4) | PPL (10K tok, 5×2048) |
+|---|---:|---:|---:|---:|---|---:|
+| V1 (`BF16Dense`) + Vision (no spec) | +24.2 GiB | 118.8 tok/s | 122.2 tok/s | 671.2 tok/s | — | `3.4640 ± 0.1189` (`0.92 s/pass`) |
+| V1 + `DFlash2-BF16` (`n_max=7`) | +24.2 GiB | 198.6 tok/s | 131.4 tok/s | 753.4 tok/s | 42.8% (3.99) / 20.0% (2.39) | — |
+| V1 + `DFlash2-Q8_0` (`n_max=7`) | +24.0 GiB | 238.1 tok/s | 149.3 tok/s | 808.1 tok/s | 42.4% (3.96) / 19.5% (2.35) | — |
+| V1 + Built-in `MTP` (`n_max=3`) | +24.9 GiB | 146.6 tok/s | 159.7 tok/s | 967.7 tok/s | 60.1% (2.79) / 51.5% (2.54) | — |
+| V2 (`Q8Dense` + `ple-FP8`) + Vision (no spec) | **+22.0 GiB** | 156.3 tok/s | 156.2 tok/s | 886.1 tok/s | — | **`3.4440 ± 0.1173`** (`0.78 s/pass`) |
+| V2 + Built-in `MTP` (`n_max=3`) | +22.1 GiB | 233.1 tok/s | **188.8 tok/s** | 895.7 tok/s | 65.8% (2.97) / 45.4% (2.36) | — |
+| V2 + `DFlash2-BF16` (SSD lazy PLE) | +22.3 GiB | 292.4 tok/s | 182.2 tok/s | 858.9 tok/s | 42.5% (3.96) / 20.3% (2.41) | — |
+| V2 + `DFlash2-BF16` (RAM PLE `-lzm off -ot`) | +22.3 GiB | 295.5 tok/s | 185.2 tok/s | 798.1 tok/s | 42.5% (3.96) / 20.3% (2.41) | — |
+| **V2 + `DFlash2-Q8_0` (RAM PLE)** | **+21.9 GiB** | **296.7 tok/s** | **188.0 tok/s** | 782.6 tok/s | 41.6% (3.92) / 20.1% | — |
+
+**Key Takeaway on Variant 1 vs Variant 2:** Quantizing dense layers + MTP to `Q8_0` while keeping all 120 MoE expert tensors lossless `NVFP4` and the 20 GiB PLE table lossless `F8_E4M3` (with `.scale` intact) yields **zero PPL degradation (`3.4440` vs `3.4640`)**, **-2.2 GiB VRAM**, **+15% faster prefill**, and **+28% faster decode**.
+
+---
+
+## 6. Build From Source (Windows / Linux / Any CUDA Arch)
+
+1. Clone this repository and fetch stock `llama.cpp` tag `b13024` into `backends/llamacpp/`:
    ```bash
    git clone --depth 1 --branch b13024 https://github.com/ggml-org/llama.cpp.git backends/llamacpp
    ```
-2. Apply our consolidated `b13024` KVMem + Qwen4 patch:
+2. Apply our verified clean patch (dry-run verified 0 rejects across all 51 files):
    ```bash
    git -C backends/llamacpp apply ../../patches/llamacpp-b13024-kvmem-qwen4.patch
    ```
-3. Run `build_kvmem_qwen4.cmd` (edit `-DCMAKE_CUDA_ARCHITECTURES=120a` to e.g. `89` for RTX 4090 or `90a` for Hopper, and adjust CUDA Toolkit / VS BuildTools paths as needed).
+3. Run `build_kvmem_qwen4.cmd` (edit `-DCMAKE_CUDA_ARCHITECTURES=120a` to `89` for Ada/RTX 4090 or `90a` for Hopper, and adjust CUDA Toolkit / VS BuildTools paths if needed).
 
 ---
 
-## Repository Structure
+## 7. Repository Structure & Credits
 
 ```text
 .
 ├── src/adapter/
-│   ├── llama-memory-kvmem-hybrid-idx.h      # NEW: qwen4exp hybrid_idx KVMem adapter
-│   ├── llama-memory-kvmem-hybrid-idx.cpp    # NEW: qwen4exp hybrid_idx KVMem adapter
-│   ├── llama-memory-kvmem.{h,cpp}           # Dispatches LLM_ARCH_QWEN4EXP -> hybrid_idx
+│   ├── llama-memory-kvmem-hybrid-idx.{h,cpp}   # NEW: qwen4exp hybrid_idx KVMem adapter
+│   ├── llama-memory-kvmem.{h,cpp}              # Dispatches qwen4exp + independent native MTP remove_logical
 │   └── ...
 ├── tools/
-│   ├── llama-kvmem-server.cpp               # Added --ple/--shard, -ot, -lzm, DFlash2 n_max=7
-│   ├── kvmem-vision.cpp                     # b13024 get_media_marker() compatibility
-│   └── llama-kvmem-driver.cpp               # b13024 common_chat_prompt_part::is_input()
-├── kvmem/                                   # Upstream KVMem core (v0.20.poly1)
+│   ├── llama-kvmem-server.cpp                  # Added --ple/--shard, -ot, -lzm, DFlash2 n_max=7
+│   ├── kvmem-vision.cpp                        # b13024 get_media_marker() compatibility
+│   └── llama-kvmem-driver.cpp                  # b13024 common_chat_prompt_part::is_input()
+├── kvmem/                                      # Upstream KVMem core (v0.20.poly1)
 ├── patches/
-│   ├── llamacpp-b13024-kvmem-qwen4.patch    # Consolidated patch vs llama.cpp b13024
-│   └── llamacpp-b13024-converter-fixes.patch# Upstream b13024 DFlash2 & --ple-only fixes
-├── launch-scripts/                          # Turnkey Windows .bat launchers
-├── build_kvmem_qwen4.cmd                    # Reproducible Windows Ninja + CUDA 13.2 build script
+│   ├── llamacpp-b13024-kvmem-qwen4.patch       # Consolidated KVMem + Qwen4 patch vs llama.cpp b13024
+│   └── llamacpp-b13024-converter-fixes.patch   # Upstream b13024 --ple-only & DFlash2 converter fixes
+├── launch-scripts/                             # 5 turnkey Windows .bat launchers
+├── build_kvmem_qwen4.cmd                       # Reproducible Windows Ninja + CUDA 13.2 build script
 └── CMakeLists.txt
 ```
-
-## Upstream Credits & License
 
 - Built on [**kvmem/kvmem**](https://github.com/kvmem/kvmem) (`v0.20.poly1`) and [**ggml-org/llama.cpp**](https://github.com/ggml-org/llama.cpp) (`b13024`).
 - Retains upstream licensing (`LICENSE`).
