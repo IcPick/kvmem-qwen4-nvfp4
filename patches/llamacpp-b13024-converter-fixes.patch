@@ -1,0 +1,69 @@
+diff -ruN '--exclude=__pycache__' a/conversion/base.py b/conversion/base.py
+--- a/conversion/base.py	2026-12-06 11:21:58.000000000 +0800
++++ b/conversion/base.py	2026-12-06 17:11:45.776720600 +0800
+@@ -1504,8 +1504,9 @@
+         del experts, merged
+ 
+     def _include_ple_tensor(self, name: str) -> bool:
+-        is_ple = name == gguf.TENSOR_NAMES[gguf.MODEL_TENSOR.PER_LAYER_TOKEN_EMBD] + ".weight"
+-        self._has_ple |= is_ple
++        ple_base = gguf.TENSOR_NAMES[gguf.MODEL_TENSOR.PER_LAYER_TOKEN_EMBD]
++        is_ple = name in (ple_base + ".weight", ple_base + ".scale")
++        self._has_ple |= (name == ple_base + ".weight")
+         return is_ple if self.ple_only else not is_ple
+ 
+     def _has_fp8_source_scale(self, name: str) -> bool:
+diff -ruN '--exclude=__pycache__' a/conversion/qwen.py b/conversion/qwen.py
+--- a/conversion/qwen.py	2026-12-06 11:21:58.000000000 +0800
++++ b/conversion/qwen.py	2026-12-06 16:40:41.392346200 +0800
+@@ -927,7 +927,16 @@
+         if target_cls is not type(self):
+             if target_arch == "NemotronHForCausalLM":
+                 setattr(self, "is_moe", "num_experts_per_tok" in target_hparams)
+-            target_cls.set_vocab(self)  # ty: ignore[missing-attribute]
++            orig_get_pre = self.__dict__.get("get_vocab_base_pre")
++            if "get_vocab_base_pre" in target_cls.__dict__:
++                self.get_vocab_base_pre = lambda tok, _fn=target_cls.get_vocab_base_pre: _fn(self, tok)
++            try:
++                target_cls.set_vocab(self)  # ty: ignore[missing-attribute]
++            finally:
++                if orig_get_pre is None:
++                    self.__dict__.pop("get_vocab_base_pre", None)
++                else:
++                    self.get_vocab_base_pre = orig_get_pre
+         else:
+             super().set_vocab()
+ 
+diff -ruN '--exclude=__pycache__' a/conversion/qwen4exp.py b/conversion/qwen4exp.py
+--- a/conversion/qwen4exp.py	2026-12-06 11:21:58.000000000 +0800
++++ b/conversion/qwen4exp.py	2026-12-06 16:40:41.369361100 +0800
+@@ -9,7 +9,7 @@
+ import gguf
+ import numpy as np
+ 
+-from .base import LazyTorchTensor, ModelBase
++from .base import LazyTorchTensor, ModelBase, TextModel
+ from .qwen import _LinearAttentionVReorderBase, _Qwen35MRopeMixin
+ from .qwen3vl import Qwen3VLVisionModel
+ 
+@@ -61,17 +61,17 @@
+         # no tokenizer.json at the root: load the one in tokenizer-compat/
+         compat = self.dir_model / "tokenizer-compat"
+         if (self.dir_model / "tokenizer.json").is_file() or not (compat / "tokenizer.json").is_file():
+-            super().set_vocab()
++            TextModel.set_vocab(self)
+             return
+         dir_model = self.dir_model
+         self.dir_model = compat
+         try:
+-            super().set_vocab()
++            TextModel.set_vocab(self)
+         finally:
+             self.dir_model = dir_model
+ 
+     def get_vocab_base_pre(self, tokenizer) -> str:
+-        res = super().get_vocab_base_pre(tokenizer)
++        res = TextModel.get_vocab_base_pre(self, tokenizer)
+         # Qwen4 hashes like Qwen3.5 but is tiktoken-encoded (ignore_merges)
+         tokenizer_json = self.dir_model / "tokenizer.json"
+         if res == "qwen35" and tokenizer_json.is_file():
