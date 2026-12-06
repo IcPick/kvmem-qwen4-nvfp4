@@ -1,0 +1,184 @@
+<h1 align="center">KVMem for Qwen4 NVFP4 GGUF + DFlash2 + 内置 MTP + 视觉</h1>
+
+<p align="center">
+  <a href="./README.md"><kbd>&nbsp; EN &nbsp;</kbd></a>
+  &nbsp;|&nbsp;
+  <a href="./README_ZH.md"><kbd><b>&nbsp; 中文 &nbsp;</b></kbd></a>
+</p>
+
+<p align="center">
+  <b>Windows x64（<code>sm_120a</code> / CUDA 13.2）免编译开箱即用</b> &middot;
+  <b><code>KVMem v0.20.poly1</code> 升级对接 <code>llama.cpp b13024</code></b> &middot;
+  <b>单张 32 GB RTX 5090 运行 256K–1M 超长上下文 + NVFP4 + DFlash2 / 内置 MTP + 视觉</b>
+</p>
+
+<p align="center">
+  <b>配套无损 NVFP4 GGUF 模型包（Hugging Face）：</b>
+  <a href="https://huggingface.co/IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF/blob/main/README_ZH.md"><code>IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF</code></a><br/>
+  <b>Windows RTX 5090 预编译发布包：</b>
+  <a href="https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases"><code>kvmem-qwen4-win-x64-cu132-sm120a.zip</code></a>
+</p>
+
+---
+
+## 1. 开箱即用指南（Windows 预编译版）
+
+1. 从 [Releases](https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases) 下载 **`kvmem-qwen4-win-x64-cu132-sm120a.zip`**，解压至存放 [Hugging Face](https://huggingface.co/IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF/blob/main/README_ZH.md) `.gguf` 权重文件的同一目录。
+2. **运行环境要求**：
+   - NVIDIA Blackwell 架构显卡（`sm_120a`：RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell）及新版 NVIDIA 驱动
+   - **CUDA 13.2 Runtime**（`cublas64_13.dll`、`cublasLt64_13.dll` 位于 `PATH` 或与 `llama-kvmem-server.exe` 同目录）
+   - Visual C++ 2022/2026 x64 运行库
+3. 双击 `launch-scripts/` 下对应场景的启动脚本（所有 `v2` 脚本均指向通用单文件 `Qwen4-35B-A3B-Heretic-NVFP4-Q8Dense.gguf`，磁盘 39.7 GiB → 显存 ~21.9–23.2 GiB，无需 `--ple` 参数；同时仍兼容 `--ple`/`--shard` 拆包用法）：
+   - `run_kvmem_v2_256k_dflash2_vision.bat` — **主力推荐**：256K KVMem + DFlash2-Q8 + 视觉（净显存 ~22.5–23.2 GiB，数学/文本 **250–269 tok/s**，视觉 OCR 2.82s）。
+   - `run_kvmem_v2_256k_mtp_vision.bat` — **高频识图/OCR 专用**：256K KVMem + 内置 MTP + 视觉（净显存 ~24.3 GiB，**视觉 OCR 148 tok/s @ 48.2% 草稿接收率**，零额外草稿文件）。
+   - `run_kvmem_v2_1m_dflash2.bat` — **完整 1M 纯文本上下文**：1,048,576 上下文 + DFlash2-Q8（净显存 ~21.9 GiB，**244.6 tok/s**）。
+   - `run_kvmem_v2_1m_dflash2_vision.bat` — **完整 1M 上下文 + DFlash2-Q8 + 视觉**：1,048,576 上下文 + DFlash2-Q8 + 视觉（峰值净显存 ~23.2 GiB，数学 **249.8 tok/s** / OCR 2.81s）。
+   - `run_kvmem_v2_1m_mtp_vision.bat` — **完整 1M 上下文 + 内置 MTP + 视觉**：1,048,576 上下文 + 内置 MTP（`--spec-kv-dtype q8_0`）+ 视觉（峰值净显存 ~26–27 GiB，32 GB RTX 5090 实测通过）。
+   - `run_llamacpp_v2_dflash2.bat` — 原版 `llama.cpp >= b13004` 非 KVMem 极速模式（最高 **296.7 tok/s**）。
+
+*(若主机内存 ≤ 32 GB，去掉脚本中的 `-lzm off -ot per_layer_token_embd=CPU`，即可走默认 `-lzm auto` 从 NVMe 懒加载 19.5 GiB FP8 PLE，速度差仅 ~1%。)*
+
+---
+
+## 2. 架构与魔改原理
+
+上游 [**KVMem v0.20.poly1**](https://github.com/kvmem/kvmem) 仅通过 **PolyStrata** 后端支持 Qwen4（不支持 NVFP4 `.scale` 且显式禁用了外挂 `--spec-type draft-dflash`），而其 `llama.cpp` 后端版本早于 `b13024`（缺少 `qwen4exp`、伴生 `.scale` NVFP4、拆包 `--ple` 与 DFlash2）。
+
+本仓库将 KVMem 的 `llama.cpp` 后端升级至 **`b13024`**，并将所有缺失环节整合为单一原生二进制：
+
+### A. 新增 `llama_memory_kvmem_hybrid_idx` 适配层（`src/adapter/llama-memory-kvmem-hybrid-idx.{h,cpp}`）
+- `qwen4exp.cpp`（第 470 与 627 行）写死了 `static_cast<const llama_memory_hybrid_idx_context *>(inp->mctx)`，直接将 `LLM_ARCH_QWEN4EXP` 路由给旧版 `llama_memory_kvmem_hybrid` 会触发未定义行为并崩溃。
+- `llama_memory_kvmem_hybrid_idx` 继承自 `llama_memory_hybrid_idx` 并将 **`filter_idx` 置为 `nullptr`**（`mctx_idx == nullptr`），令 `qwen4exp.cpp` 原生回落至 KVMem 选定显存工作集上的稠密 `build_attn(...)`，干净触发 `kvmem_capture_q/k/v` 钩子且无 `kpool` 槽位重映射冲突。
+- 全部 **30 层 GDN 循环层与 PLE `conv1d` 状态（`get_p_l(il)`）** 完整保留于 `llama_memory_recurrent`，配合 `b13024` 原生 `cparams.rs_replay` 实现状态回滚。
+- 在 `backends/llamacpp/src/models/qwen4exp.cpp` 的全部 10 层全注意力层接入 Q/K/V 捕获钩子（`kvmem_capture_q/k/v`）。
+
+### B. Qwen4 内存与投机采样 CLI 扩展（`tools/llama-kvmem-server.cpp`）
+- 新增 **`--ple, --shard PATH,...`**（通过 `common_model_load` / `llama_model_load_from_splits` 加载拆包 FP8 PLE）。
+- 新增 **`-ot, --override-tensor PATTERN=BUFT,...`**（例如 `-ot per_layer_token_embd=CPU` 将 19.5 GiB PLE 常驻主机内存）。
+- 新增 **`-lzm, --lazy-mode on|off|auto`**（显式控制 NVMe 懒加载 PLE 或常驻内存）。
+- 选择 `--spec-type draft-dflash` 时自动跳过旧版 Qwen3.5 `ReplaySSM` 的 `n_max<=5` 启动限制（解锁 Qwen4 `block_size=8` 的 `n_max=7`）。
+
+### C. 为何 Qwen4 + KVMem 的 PCIe 内存卸载几乎不掉速（内存预算拆解）
+
+Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
+- **稀疏 35B-A3B 活跃计算量**：40 层主干 × 256 个路由专家，单 token 仅激活 **8 个路由专家 + 1 个共享专家（约 3B 活跃参数）**——每步解码仅触碰约 3.1% 的 MoE 权重。
+- **仅 1/4 的层产生 KV Cache**：40 层中有 30 层为 **Gated DeltaNet（GDN）** 线性循环层，只占恒定 **62.8 MiB** O(1) 显存状态（`recurrent_bytes = 62,914,560`，`conv_bytes = 2,949,120`）；仅 **10 层（1/4）** 为全注意力 QSA 层（`2 KV heads × 256 head_dim`）：
+  - **单 Token KV 体积**：`q8_0` 精确为 **10.625 KiB/token**（`f16` 为 **20.0 KiB/token**）。
+  - **主机内存全量 KV 占用（`q8_0`）**：**256K 仅 2.66 GiB**、**512K 仅 5.31 GiB**、**1M 仅 10.63 GiB**（显存端固定 `--kvmem-budget 16384` 活跃窗口仅占 ~170–181 MiB）。
+- **每轮极小 PCIe 搬运量**：从主机内存召回高分 KV 页进 16K 显存窗口（例如 83K 大海捞针实测 `stage_in = 240` 块 × 32 token = 7,680 token），单轮 PCIe 传输仅 **~79.7 MiB**（PCIe 4.0/5.0 x16 `< 3 ms`）。配合显存常驻 GDN 状态，在 **203K token**（16K 显存窗的 12.4 倍）下解码仍达 **171–209 tok/s**，预填充达 **5,941 tok/s**。
+- **20.5B FP8 PLE 卸载（`per_layer_token_embd`，19.53 GiB `F8_E4M3`）**：单 token O(1) 行查找表；移出显存至内存（`-lzm off -ot per_layer_token_embd=CPU`）或 NVMe 懒加载（`-lzm auto`）可净省 19.5 GiB 显存，两者吞吐差仅 **~1%**（`295.5` vs `292.4 tok/s`）。
+
+#### 端到端显存与主机内存预算（RTX 5090 32 GB，通用单文件 `Q8Dense` 39.7 GiB，`q8_0` KV）
+
+| 上下文与投机模式 | GPU 净显存 | 主机内存 — PLE 锁内存（`-lzm off -ot`） | 主机内存 — NVMe 懒加载（`-lzm auto`） | 推荐系统内存 |
+|---|---:|---:|---:|---|
+| 256K KVMem + DFlash2-Q8 + 视觉 | ~23.2 GiB | ~23–25 GiB *(19.5G PLE + ~2.7G KV)* | ~5–8 GiB *(PLE 经 SSD mmap)* | 32 GB（`-lzm auto`）/ 48–64 GB（锁内存） |
+| 256K KVMem + 内置 MTP + 视觉 | ~24.3 GiB | ~23–25 GiB | ~5–8 GiB | 32 GB（`-lzm auto`）/ 48–64 GB（锁内存） |
+| 512K KVMem + DFlash2-Q8（203K 实测） | ~22.1 GiB | ~26–28 GiB *(19.5G PLE + ~5.3G KV)* | ~8–11 GiB | 32 GB（`-lzm auto`）/ 48–64 GB（锁内存） |
+| 1M KVMem + DFlash2-Q8（+ 视觉） | ~21.9–23.2 GiB | ~32–36 GiB *(19.5G PLE + ~10.6G KV)* | ~13–17 GiB | 32 GB（`-lzm auto`）/ 64 GB（锁内存 + 多会话） |
+| 1M KVMem + 内置 MTP + 视觉 | ~26–27 GiB（`--spec-kv-dtype q8_0`） | ~32–36 GiB | ~13–17 GiB | 32 GB（`-lzm auto`）/ 64 GB（锁内存） |
+
+*(注：KVMem 默认 `--kvmem-host-mib 16384`［4 路会话共享 16 GiB 主机 KV 上限］。若需同时驻留多个 1M 会话请适当调大 `--kvmem-host-mib`。)*
+
+---
+
+## 3. 完整工程排障报告：实测捕获并修复的 5 项底层 Bug
+
+以下 5 个问题均在 RTX 5090 端到端压测中定位并修复：
+
+| # | 组件与文件 | 根因 | 未修复后果 | 修复方式 |
+|---|---|---|---|---|
+| 1 | **`llama.cpp b13024` 转换器**<br>`conversion/base.py:1506` | `_include_ple_tensor` 仅匹配 `per_layer_token_embd.weight`，遗漏 `.scale`（`0.00512695`）。 | `--ple-only` 导出的 FP8 PLE 静默丢弃 `.scale`，输出被放大 **195 倍**。 | `_include_ple_tensor` 同时匹配 `.weight` 与 `.scale`（`patches/llamacpp-b13024-converter-fixes.patch`）。 |
+| 2 | **`llama.cpp b13024` 转换器**<br>`conversion/qwen.py:930`, `qwen4exp.py:64` | `DFlashModel.set_vocab` 非绑定调用 `Qwen4ExpTextModel.set_vocab(self)`，导致无参 `super()` 崩溃并跳过 `get_vocab_base_pre`（`"qwen4"`）。 | 无法将 `RadixArk/Qwen4-35B-A3B-Dflash2` 转为正确的 `qwen4` 预分词 GGUF。 | 改为显式 `TextModel.set_vocab(self)` 并转发 `target_cls.get_vocab_base_pre`（`patches/llamacpp-b13024-converter-fixes.patch`）。 |
+| 3 | **KVMem + `b13024` DFlash2**<br>`common/speculative.cpp:1256` | `b13024` 新增的 GPU 直传 `use_dev_features` 路径（`add_embd_row`）未拷贝 `logical_pos` 到 `batch_inject.tokens[idx]`。 | 从纯文本切换至视觉 M-RoPE 回合时 `ctx_dft` 残留脏行（`X=99 > Y=93`，HTTP 500）。 | 补齐 `batch_inject.tokens[idx].logical_pos = batch_in.tokens[row].logical_pos`。 |
+| 4 | **KVMem + `b13024` 视觉**<br>`tools/server/server-common.cpp:1590` | `oaicompat_chat_process_media` 调用了 `get_media_marker(false)`（每次随机），而 `kvmem-vision.cpp` 初始化 `mtmd` 使用 `get_media_marker(true)`。 | 所有视觉请求均返回 HTTP 400（`media markers (0) != bitmaps (1)`）。 | 将 `oaicompat_chat_process_media` 统一对齐为 `get_media_marker(true)`。 |
+| 5 | **KVMem + `qwen4exp` 内置 MTP**<br>`src/adapter/llama-memory-kvmem.cpp:5643` | `llama_kvmem_remove_logical(ctx_dft, ...)` 将独立的原生 `qwen4exp` MTP 上下文（`llama_memory_hybrid_idx`）误路由至目标模型 KVMem，而非裁切 `ctx_dft`。 | 内置 MTP 在校验阶段崩溃（`X=93 > Y=91`，HTTP 500）。 | 判断 `ctx` 是否实际持有 KVMem 内存；独立原生 `llama_memory_hybrid_idx` MTP 上下文改为裁切自身 KV + `mem_idx` + 循环状态。 |
+
+---
+
+## 4. 深度实测对比：DFlash2 与内置 MTP（含视觉场景）
+
+为何社区常称 DFlash *“不支持视觉，需改用 MTP”*？在 `llama-kvmem-server.exe` 中用完全相同的提示词与高密度测试图（`qwen4_heretic_1k_poster.png`，2,114 token 识图回合）进行了同台实测：
+
+| 模式（KVMem 256K + V2 NVFP4 + `ple-FP8` + 视觉） | 净显存 | 数学 / 代码 `tg` | 技术文本（512 tok）`tg` | **视觉 OCR `tg` 与耗时** | **视觉 OCR 草稿接收率** |
+|---|---:|---:|---:|---:|---:|
+| **DFlash2-Q8（`n_max=7`，额外 412 MiB）** | **+23.2 GiB** | **269.2 tok/s** *(37.3%)* | 164.4 tok/s *(14.6%)* | 127.9 tok/s（3.01s） | **13.6%**（`124/910`） |
+| **内置 MTP（`n_max=3`，0 额外下载）** | +24.3 GiB | 193.3 tok/s *(54.1%)* | **170.9 tok/s** *(42.2%)* | **148.1 tok/s（2.81s）** | **48.2%**（`151/313`） |
+
+**原理解析：**
+1. **DFlash2 + 视觉在修复 Bug #3（`logical_pos`）与 Bug #4（`media_marker`）后可零报错稳定运行**。但 DFlash2 属于纯文本草稿模型，其滑动窗草稿缓存会跳过固定 M-RoPE 图像补丁行（`common/speculative.cpp:1242`），仅摄入文本 token 的目标隐藏特征；因此在纯读图 OCR 回合接收率会降至 **13.6%**（~128 tok/s），而一旦转入后续文本/代码/数学对话即刻恢复 **269 tok/s**，并少占 **1.1 GiB 显存**。
+2. **内置 MTP + 视觉**直接基于目标模型末层隐藏状态（已注意力融合全部 2,076 个视觉 token）进行预测，因此在密集识图回合仍维持 **48.2% 高接收率**（**148.1 tok/s**，视觉回合比 DFlash2 快 +16%），且无需额外下载草稿权重。
+
+---
+
+## 5. RTX 5090（32 GB，Blackwell `sm_120a`）完整实验报告
+
+测试环境：单卡 NVIDIA GeForce RTX 5090（32,607 MiB 显存），CUDA 13.2，VS2026 BuildTools v18.7.2，`BLACKWELL_NATIVE_FP4 = 1`，`NATIVE_FP8 = 1`，FlashAttention 开启，KV `q8_0/q8_0`。
+
+### A. 魔改 KVMem（`llama-kvmem-server.exe`，`--kvmem-budget 16384`）
+| 编号 | 测试配置 | 逻辑 `-c` | 提示词长度 | 峰值净显存 | 预填充 `pp` | 生成 `tg` | 实测客观证据 |
+|---|---|---:|---:|---:|---:|---:|---|
+| `K1` | V2 + `ple-FP8` + 视觉（83K 三针，5.1× 显存窗） | 262,144 | 83,225 | +21.8 GiB | 4,311.7 tok/s（19.3s） | 98.8（T1）/ 127.7（T2） | **3/3 原样命中**，`stage_in=240`，T2 前缀命中 **83,225/83,384**（3.31s），跨针求和 ✅ |
+| `K2` | **V2 + `ple-FP8` + `DFlash2-Q8` + 视觉（五合一）** | 262,144 | 92–2,114 | **+23.2 GiB** | 994.4 tok/s | **269.2**（数学）/ 164.4（技术）/ 127.9（视觉） | 数学✅ 工具✅ 中英✅ 视觉 OCR✅（3.01s） |
+| `K2b` | **V2 + `ple-FP8` + 内置 `MTP` + 视觉** | 262,144 | 92–2,114 | +24.3 GiB | 994.3 tok/s | 193.3（数学）/ **170.9**（技术）/ **148.1**（视觉） | 数学✅ 工具✅ 中英✅ 视觉 OCR✅（**48.2% 接收**，2.81s） |
+| `K3` | **V2 + `ple-FP8` + `DFlash2-Q8`（203K 三针，12.4× 显存窗）** | **524,288** | **202,868** | **+22.1 GiB** | **5,941.0 tok/s**（34.1s） | **171.0（T1）/ 209.4（T2）** | **20K / 101K / 178K 3/3 命中**，T2 前缀命中 **202,867/203,041**（2.25s），`7419+9931=17350` ✅ |
+| `K3m` | **V2 `Q8Dense` + `DFlash2-Q8` + 视觉（完整 1M 上下文）** | **1,048,576** | 92–2,114 | **+23.2 GiB** | 851.6 tok/s | **249.8 tok/s** | 1M + 视觉通过，仍余 **5.9 GiB 显存** ✅ |
+| `K3mt` | **V2 `Q8Dense` + 内置 `MTP` + 视觉（完整 1M 上下文）** | **1,048,576** | 92–2,114 | +27.7 GiB（`f16` 草稿） | 996.9 tok/s | 143.0（数学）/ 136.2（技术） | 1M + MTP + 视觉 OCR 通过（2.89s）；`--spec-kv-dtype q8_0` 省 ~1.5 GiB |
+| `K2s` | **通用单文件 `Q8Dense`（无 `--ple`）+ `DFlash2-Q8` + 视觉** | 262,144 | 92–2,114 | **+23.2 GiB** | 840.9 tok/s | **250.0 tok/s** | 与拆包 V2 显存完全一致；视觉 OCR 2.82s ✅ |
+| `LMS` | **LM Studio `0.4.30+2`（`CUDA 2.86.0`）+ 单文件 `Q8Dense`（`Auto`）+ `DFlash2-Q8` + 视觉** | 32,768 | 92–4,076 | +23.0–24.3 GiB | 708.3 tok/s | **213.1 tok/s**（技术） | 默认 `On-Demand Tensor Loading: Auto`，视觉 OCR 3.72s ✅ |
+| `K4` | V1（`BF16Dense`）+ `DFlash2-Q8` | 262,144 | 96 | +23.9 GiB | 890.5 tok/s | 209.5 tok/s | 数学✅ 工具✅ 中英✅ |
+
+### B. 原版 `llama.cpp b13024` 基线及 Variant 1 vs Variant 2 精度对照（`-c 32768 -np 1`）
+| 配置 | 净显存 | 数学/推理 `tg` | 技术/代码 `tg` | 预填充 `pp` | 接收率（t0 / t4） | PPL（10K tok，5×2048） |
+|---|---:|---:|---:|---:|---|---:|
+| V1（`BF16Dense`）+ 视觉（无投机） | +24.2 GiB | 118.8 tok/s | 122.2 tok/s | 671.2 tok/s | — | `3.4640 ± 0.1189`（`0.92 s/pass`） |
+| V1 + `DFlash2-BF16`（`n_max=7`） | +24.2 GiB | 198.6 tok/s | 131.4 tok/s | 753.4 tok/s | 42.8% (3.99) / 20.0% (2.39) | — |
+| V1 + `DFlash2-Q8_0`（`n_max=7`） | +24.0 GiB | 238.1 tok/s | 149.3 tok/s | 808.1 tok/s | 42.4% (3.96) / 19.5% (2.35) | — |
+| V1 + 内置 `MTP`（`n_max=3`） | +24.9 GiB | 146.6 tok/s | 159.7 tok/s | 967.7 tok/s | 60.1% (2.79) / 51.5% (2.54) | — |
+| V2（`Q8Dense` + `ple-FP8`）+ 视觉（无投机） | **+22.0 GiB** | 156.3 tok/s | 156.2 tok/s | 886.1 tok/s | — | **`3.4440 ± 0.1173`**（`0.78 s/pass`） |
+| V2 + 内置 `MTP`（`n_max=3`） | +22.1 GiB | 233.1 tok/s | **188.8 tok/s** | 895.7 tok/s | 65.8% (2.97) / 45.4% (2.36) | — |
+| V2 + `DFlash2-BF16`（NVMe 懒加载 PLE） | +22.3 GiB | 292.4 tok/s | 182.2 tok/s | 858.9 tok/s | 42.5% (3.96) / 20.3% (2.41) | — |
+| V2 + `DFlash2-BF16`（内存锁 PLE `-lzm off -ot`） | +22.3 GiB | 295.5 tok/s | 185.2 tok/s | 798.1 tok/s | 42.5% (3.96) / 20.3% (2.41) | — |
+| **V2 + `DFlash2-Q8_0`（内存锁 PLE）** | **+21.9 GiB** | **296.7 tok/s** | **188.0 tok/s** | 782.6 tok/s | 41.6% (3.92) / 20.1% | — |
+
+**Variant 1 vs Variant 2 核心结论：** 保持全部 120 个 MoE 专家无损 `NVFP4` 与 19.5 GiB PLE 无损 `F8_E4M3`（含完整 `.scale`），仅将稠密层与 MTP 量化为 `Q8_0`，即可做到 **PPL 零劣化（`3.4440` vs `3.4640`）**、**显存净省 2.2 GiB**、**预填充快 +15%**、**裸跑生成快 +28%**。
+
+---
+
+## 6. 从源码编译（Windows / Linux / 任意 CUDA 架构）
+
+1. 克隆本仓库并在 `backends/llamacpp/` 拉取原版 `llama.cpp` `b13024` 标签：
+   ```bash
+   git clone --depth 1 --branch b13024 https://github.com/ggml-org/llama.cpp.git backends/llamacpp
+   ```
+2. 应用整合补丁（已 dry-run 验证全部 51 个文件 0 冲突）：
+   ```bash
+   git -C backends/llamacpp apply ../../patches/llamacpp-b13024-kvmem-qwen4.patch
+   ```
+3. 运行 `build_kvmem_qwen4.cmd`（非 Blackwell 显卡可将 `-DCMAKE_CUDA_ARCHITECTURES=120a` 改为 `89`［RTX 4090］或 `90a`［Hopper］，并按需修改 CUDA / VS BuildTools 路径）。
+
+---
+
+## 7. 仓库结构与致谢
+
+```text
+.
+├── src/adapter/
+│   ├── llama-memory-kvmem-hybrid-idx.{h,cpp}   # 新增：qwen4exp hybrid_idx KVMem 适配层
+│   ├── llama-memory-kvmem.{h,cpp}              # qwen4exp 分发与独立原生 MTP remove_logical
+│   └── ...
+├── tools/
+│   ├── llama-kvmem-server.cpp                  # 新增 --ple/--shard、-ot、-lzm、DFlash2 n_max=7
+│   ├── kvmem-vision.cpp                        # b13024 get_media_marker() 兼容
+│   └── llama-kvmem-driver.cpp                  # b13024 common_chat_prompt_part::is_input()
+├── kvmem/                                      # 上游 KVMem 核心（v0.20.poly1）
+├── patches/
+│   ├── llamacpp-b13024-kvmem-qwen4.patch       # 面向 llama.cpp b13024 的 KVMem + Qwen4 整合补丁
+│   └── llamacpp-b13024-converter-fixes.patch   # 上游 b13024 --ple-only 与 DFlash2 转换器修复
+├── launch-scripts/                             # 6 个即用 Windows .bat 启动脚本
+├── build_kvmem_qwen4.cmd                       # 可复现 Windows Ninja + CUDA 13.2 构建脚本
+└── CMakeLists.txt
+```
+
+- 基于 [**kvmem/kvmem**](https://github.com/kvmem/kvmem)（`v0.20.poly1`）与 [**ggml-org/llama.cpp**](https://github.com/ggml-org/llama.cpp)（`b13024`）构建。
+- 沿用上游开源协议（`LICENSE`）。

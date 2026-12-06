@@ -1,16 +1,27 @@
-# KVMem for Qwen4 NVFP4 GGUF + DFlash2 + Built-in MTP + Vision (`llama.cpp b13024` / Blackwell `sm_120a`)
+<h1 align="center">KVMem for Qwen4 NVFP4 GGUF + DFlash2 + Built-in MTP + Vision</h1>
 
-> **Pre-compiled Windows x64 (`sm_120a` / CUDA 13.2) Ready to Run** | **Upgraded `KVMem v0.20.poly1` → `llama.cpp b13024`** | **256K–1M Long Context + Single-File/Split NVFP4 + DFlash2 / Built-in MTP + Vision on Single 32 GB RTX 5090**
+<p align="center">
+  <a href="./README.md"><kbd><b>&nbsp; EN &nbsp;</b></kbd></a>
+  &nbsp;|&nbsp;
+  <a href="./README_ZH.md"><kbd>&nbsp; 中文 &nbsp;</kbd></a>
+</p>
 
-**Companion Lossless NVFP4 GGUF Model Bundle (Hugging Face):**
-[`IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF`](https://huggingface.co/IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF)
+<p align="center">
+  <b>Pre-compiled Windows x64 (<code>sm_120a</code> / CUDA 13.2) Ready to Run</b> &middot;
+  <b>Upgraded <code>KVMem v0.20.poly1</code> &rarr; <code>llama.cpp b13024</code></b> &middot;
+  <b>256K–1M Context + NVFP4 + DFlash2 / Built-in MTP + Vision on Single 32 GB RTX 5090</b>
+</p>
 
-**Pre-compiled Windows RTX 5090 Release (No Compilation Required):**
-[`kvmem-qwen4-win-x64-cu132-sm120a.zip` (Releases)](https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases)
+<p align="center">
+  <b>Companion NVFP4 GGUF Bundle (Hugging Face):</b>
+  <a href="https://huggingface.co/IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF"><code>IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF</code></a><br/>
+  <b>Pre-compiled Windows RTX 5090 Release:</b>
+  <a href="https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases"><code>kvmem-qwen4-win-x64-cu132-sm120a.zip</code></a>
+</p>
 
 ---
 
-## 1. Quick Start (Pre-compiled Windows Build) / 开箱即用指南
+## 1. Quick Start (Pre-compiled Windows Build)
 
 1. Download **`kvmem-qwen4-win-x64-cu132-sm120a.zip`** from [Releases](https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases) and extract it into the GGUF folder (same directory as the `.gguf` files from [Hugging Face](https://huggingface.co/IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF)).
 2. **Prerequisites**:
@@ -29,7 +40,7 @@
 
 ---
 
-## 2. Why This Project Exists & Architecture Deep-Dive / 架构与魔改原理
+## 2. Why This Project Exists & Architecture Deep-Dive
 
 Upstream [**KVMem v0.20.poly1**](https://github.com/kvmem/kvmem) supports Qwen4 via its **PolyStrata** backend (which only supports conventional GGUFs and explicitly disables external `--spec-type draft-dflash`), whereas its `llama.cpp` backend predated `b13024` (lacking `qwen4exp`, companion `.scale` NVFP4, split `--ple`, and DFlash2).
 
@@ -37,13 +48,13 @@ This repository upgrades KVMem's `llama.cpp` backend to **`b13024`** and bridges
 
 ### A. New `llama_memory_kvmem_hybrid_idx` Adapter (`src/adapter/llama-memory-kvmem-hybrid-idx.{h,cpp}`)
 - `qwen4exp.cpp` hardcodes `static_cast<const llama_memory_hybrid_idx_context *>(inp->mctx)` (lines 470 & 627), so routing `LLM_ARCH_QWEN4EXP` to KVMem's existing `llama_memory_kvmem_hybrid` causes immediate UB/crash.
-- `llama_memory_kvmem_hybrid_idx` subclasses `llama_memory_hybrid_idx` with **`filter_idx = nullptr`** (`mctx_idx == nullptr`), which `qwen4exp.cpp` natively supports by falling back to dense `build_attn(...)` over KVMem's selected GPU working set — hitting KVMem's `kvmem_capture_q/k/v` hooks cleanly with zero `kpool` slot-remap conflict!
+- `llama_memory_kvmem_hybrid_idx` subclasses `llama_memory_hybrid_idx` with **`filter_idx = nullptr`** (`mctx_idx == nullptr`), which `qwen4exp.cpp` natively supports by falling back to dense `build_attn(...)` over KVMem's selected GPU working set — hitting KVMem's `kvmem_capture_q/k/v` hooks cleanly with zero `kpool` slot-remap conflict.
 - All **30 GDN recurrent layers + PLE `conv1d` states (`get_p_l(il)`)** remain intact inside `llama_memory_recurrent` with `b13024`'s native `cparams.rs_replay` rollback.
 - Added Q/K/V capture hooks (`kvmem_capture_q/k/v`) in `backends/llamacpp/src/models/qwen4exp.cpp` on all 10 full-attention layers.
 
 ### B. Qwen4 Memory & Speculation CLI Extensions (`tools/llama-kvmem-server.cpp`)
 - Added **`--ple, --shard PATH,...`** (loads split FP8 PLE shard via `common_model_load` / `llama_model_load_from_splits`).
-- Added **`-ot, --override-tensor PATTERN=BUFT,...`** (e.g. `-ot per_layer_token_embd=CPU` to keep the 20 GiB PLE table resident in host RAM).
+- Added **`-ot, --override-tensor PATTERN=BUFT,...`** (e.g. `-ot per_layer_token_embd=CPU` to keep the 19.5 GiB PLE table resident in host RAM).
 - Added **`-lzm, --lazy-mode on|off|auto`** (explicit control over on-demand SSD lazy PLE streaming vs RAM-resident PLE).
 - Auto-bypasses legacy Qwen3.5 `ReplaySSM` `n_max<=5` startup guard when `--spec-type draft-dflash` is selected (unlocks `n_max=7` for Qwen4's `block_size=8` DFlash2).
 
@@ -77,7 +88,7 @@ Every bug below was caught by end-to-end hardware verification on RTX 5090 and p
 
 | # | Component & File | Root Cause | Impact If Unfixed | Fix |
 |---|---|---|---|---|
-| 1 | **`llama.cpp b13024` converter**<br>`conversion/base.py:1506` | `_include_ple_tensor` matched only `per_layer_token_embd.weight`, omitting `.scale` (`0.00512695`). | `--ple-only` split FP8 PLE silently dropped `.scale`, scaling PLE outputs **195× too large**! | Included both `.weight` and `.scale` in `_include_ple_tensor` (`patches/llamacpp-b13024-converter-fixes.patch`). |
+| 1 | **`llama.cpp b13024` converter**<br>`conversion/base.py:1506` | `_include_ple_tensor` matched only `per_layer_token_embd.weight`, omitting `.scale` (`0.00512695`). | `--ple-only` split FP8 PLE silently dropped `.scale`, scaling PLE outputs **195× too large**. | Included both `.weight` and `.scale` in `_include_ple_tensor` (`patches/llamacpp-b13024-converter-fixes.patch`). |
 | 2 | **`llama.cpp b13024` converter**<br>`conversion/qwen.py:930`, `qwen4exp.py:64` | `DFlashModel.set_vocab` called `Qwen4ExpTextModel.set_vocab(self)` unbound, crashing on zero-arg `super()` and skipping `get_vocab_base_pre` (`"qwen4"`). | Impossible to convert `RadixArk/Qwen4-35B-A3B-Dflash2` into valid `qwen4`-pre GGUF. | Switched to explicit `TextModel.set_vocab(self)` + forwarded `target_cls.get_vocab_base_pre` (`patches/llamacpp-b13024-converter-fixes.patch`). |
 | 3 | **KVMem + `b13024` DFlash2**<br>`common/speculative.cpp:1256` | `b13024`'s new GPU-direct `use_dev_features` path (`add_embd_row`) did not copy `logical_pos` into `batch_inject.tokens[idx]`. | Switching from text turns to Vision M-RoPE turns left stale rows in `ctx_dft` (`X=99 > Y=93`, HTTP 500). | Propagated `batch_inject.tokens[idx].logical_pos = batch_in.tokens[row].logical_pos`. |
 | 4 | **KVMem + `b13024` Vision**<br>`tools/server/server-common.cpp:1590` | `oaicompat_chat_process_media` called `get_media_marker(false)` (per-call random token) while `kvmem-vision.cpp` initialized `mtmd` with `get_media_marker(true)`. | Every Vision request returned HTTP 400 (`number of media markers in text (0) does not match number of bitmaps (1)`). | Aligned `oaicompat_chat_process_media` to `get_media_marker(true)`. |
@@ -85,17 +96,17 @@ Every bug below was caught by end-to-end hardware verification on RTX 5090 and p
 
 ---
 
-## 4. Deep-Dive Comparison: DFlash2 vs Built-in MTP (Especially With Vision!)
+## 4. Deep-Dive Comparison: DFlash2 vs Built-in MTP (With Vision)
 
 Why is DFlash often described as *"unsupported for Vision, use MTP instead"*? Both modes were benchmarked side-by-side inside `llama-kvmem-server.exe` on identical prompts and images (2,114-token OCR turn on `qwen4_heretic_1k_poster.png`):
 
 | Mode (KVMem 256K + V2 NVFP4 + `ple-FP8` + Vision) | Net VRAM | Math / Code `tg` | Tech Prose (512 tok) `tg` | **Vision OCR `tg` & Wall** | **Vision OCR Draft Accept** |
 |---|---:|---:|---:|---:|---:|
-| **DFlash2-Q8 (`n_max=7`, 412 MB extra)** | **+23.2 GiB** | **269.2 tok/s** *(37.3%)* | 164.4 tok/s *(14.6%)* | 127.9 tok/s (3.01s) | **13.6%** (`124/910`) |
-| **Built-in MTP (`n_max=3`, 0 MB extra)** | +24.3 GiB | 193.3 tok/s *(54.1%)* | **170.9 tok/s** *(42.2%)* | **148.1 tok/s (2.81s)** | **48.2%** (`151/313`) |
+| **DFlash2-Q8 (`n_max=7`, 412 MiB extra)** | **+23.2 GiB** | **269.2 tok/s** *(37.3%)* | 164.4 tok/s *(14.6%)* | 127.9 tok/s (3.01s) | **13.6%** (`124/910`) |
+| **Built-in MTP (`n_max=3`, 0 MiB extra)** | +24.3 GiB | 193.3 tok/s *(54.1%)* | **170.9 tok/s** *(42.2%)* | **148.1 tok/s (2.81s)** | **48.2%** (`151/313`) |
 
 **Technical Explanation:**
-1. **DFlash2 + Vision DOES run cleanly without crashing or corrupting output** once Bug #3 (`logical_pos`) and Bug #4 (`media_marker`) are fixed. However, DFlash2 is a text-only drafter whose windowed draft cache intentionally skips pinned M-RoPE image patch rows (`common/speculative.cpp:1242`) and only ingests target hidden features for text tokens. During pure pixel-reading OCR, the drafter cannot attend to image patches, so acceptance drops to **13.6%** (~128 tok/s). As soon as the conversation continues with text/code/math, DFlash2 rockets right back to **269 tok/s** while saving **1.1 GiB VRAM**.
+1. **DFlash2 + Vision runs cleanly without crashing or corrupting output** once Bug #3 (`logical_pos`) and Bug #4 (`media_marker`) are fixed. However, DFlash2 is a text-only drafter whose windowed draft cache intentionally skips pinned M-RoPE image patch rows (`common/speculative.cpp:1242`) and only ingests target hidden features for text tokens. During pure pixel-reading OCR, the drafter cannot attend to image patches, so acceptance drops to **13.6%** (~128 tok/s). As soon as the conversation continues with text/code/math, DFlash2 returns to **269 tok/s** while saving **1.1 GiB VRAM**.
 2. **Built-in MTP + Vision** feeds directly from the target model's final hidden state (which has attended to all 2,076 vision tokens), maintaining **48.2% draft acceptance** even during dense image OCR (**148.1 tok/s**, +16% faster than DFlash2 on Vision turns) and requiring zero external draft GGUF.
 
 ---
@@ -130,7 +141,7 @@ Hardware: Single NVIDIA GeForce RTX 5090 (32,607 MiB VRAM), CUDA 13.2, VS2026 Bu
 | V2 + `DFlash2-BF16` (RAM PLE `-lzm off -ot`) | +22.3 GiB | 295.5 tok/s | 185.2 tok/s | 798.1 tok/s | 42.5% (3.96) / 20.3% (2.41) | — |
 | **V2 + `DFlash2-Q8_0` (RAM PLE)** | **+21.9 GiB** | **296.7 tok/s** | **188.0 tok/s** | 782.6 tok/s | 41.6% (3.92) / 20.1% | — |
 
-**Key Takeaway on Variant 1 vs Variant 2:** Quantizing dense layers + MTP to `Q8_0` while keeping all 120 MoE expert tensors lossless `NVFP4` and the 20 GiB PLE table lossless `F8_E4M3` (with `.scale` intact) yields **zero PPL degradation (`3.4440` vs `3.4640`)**, **-2.2 GiB VRAM**, **+15% faster prefill**, and **+28% faster decode**.
+**Key Takeaway on Variant 1 vs Variant 2:** Quantizing dense layers + MTP to `Q8_0` while keeping all 120 MoE expert tensors lossless `NVFP4` and the 19.5 GiB PLE table lossless `F8_E4M3` (with `.scale` intact) yields **zero PPL degradation (`3.4440` vs `3.4640`)**, **-2.2 GiB VRAM**, **+15% faster prefill**, and **+28% faster decode**.
 
 ---
 
