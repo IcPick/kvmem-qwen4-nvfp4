@@ -1,6 +1,6 @@
 # KVMem for Qwen4 NVFP4 GGUF + DFlash2 + Built-in MTP + Vision (`llama.cpp b13024` / Blackwell `sm_120a`)
 
-> **Pre-compiled Windows x64 (`sm_120a` / CUDA 13.2) Ready to Run** | **Upgraded `KVMem v0.20.poly1` → `llama.cpp b13024`** | **256K–1M Long Context + NVFP4 + Split FP8 PLE + DFlash2 / Built-in MTP + Vision on Single 32 GB RTX 5090**
+> **Pre-compiled Windows x64 (`sm_120a` / CUDA 13.2) Ready to Run** | **Upgraded `KVMem v0.20.poly1` → `llama.cpp b13024`** | **256K–1M Long Context + Single-File/Split NVFP4 + DFlash2 / Built-in MTP + Vision on Single 32 GB RTX 5090**
 
 **Companion Lossless NVFP4 GGUF Model Bundle (Hugging Face):**
 [`IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF`](https://huggingface.co/IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF)
@@ -17,8 +17,8 @@
    - NVIDIA Blackwell GPU (`sm_120a`: RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell) + recent NVIDIA Driver
    - **CUDA 13.2 Runtime** (`cublas64_13.dll`, `cublasLt64_13.dll` on `PATH` or next to `llama-kvmem-server.exe`)
    - Visual C++ 2022/2026 x64 Redistributable
-3. Double-click the launcher matching your workflow in `launch-scripts/`:
-   - `run_kvmem_v2_256k_dflash2_vision.bat` — **Recommended Daily Driver**: 256K KVMem + DFlash2-Q8 + Vision (~23.2 GiB net VRAM, **269 tok/s** text/math, vision works seamlessly).
+3. Double-click the launcher matching the target workflow in `launch-scripts/` (all `v2` launchers target the universal single-file `Qwen4-35B-A3B-Heretic-NVFP4-Q8Dense.gguf`, 39.7 GiB on disk → ~21.9–23.2 GiB VRAM, no `--ple` required; `--ple`/`--shard` remains supported for split PLE workflows):
+   - `run_kvmem_v2_256k_dflash2_vision.bat` — **Recommended Daily Driver**: 256K KVMem + DFlash2-Q8 + Vision (~22.5–23.2 GiB net VRAM, **250–269 tok/s** text/math, 2.82s Vision OCR).
    - `run_kvmem_v2_256k_mtp_vision.bat` — **Vision/OCR-Heavy Mode**: 256K KVMem + Built-in MTP + Vision (~24.3 GiB net VRAM, **148 tok/s Vision OCR @ 48.2% draft accept**, zero external draft file).
    - `run_kvmem_v2_1m_dflash2.bat` — **Full 1M Context (Text Only)**: 1,048,576 context + DFlash2-Q8 (~21.9 GiB net VRAM, **244.6 tok/s**).
    - `run_kvmem_v2_1m_dflash2_vision.bat` — **Full 1M Context + DFlash2-Q8 + Vision**: 1,048,576 context + DFlash2-Q8 + Vision (~23.2 GiB peak net VRAM, **249.8 tok/s** math / 2.81s OCR).
@@ -26,7 +26,7 @@
    - `run_kvmem_v1_256k_dflash2.bat` — Single-file lossless `BF16Dense` + 256K KVMem + DFlash2-Q8.
    - `run_llamacpp_v2_dflash2.bat` — Stock `llama.cpp >= b13004` non-KVMem max-throughput mode (up to **296.7 tok/s**).
 
-*(If your host RAM is ≤ 32 GB, edit the `.bat` and remove `-lzm off -ot per_layer_token_embd=CPU` so the 20 GiB FP8 PLE table streams lazily off NVMe SSD via default `-lzm auto`.)*
+*(If host RAM is ≤ 32 GB, remove `-lzm off -ot per_layer_token_embd=CPU` so default `-lzm auto` streams the 19.5 GiB FP8 PLE table lazily off NVMe SSD with ~1% throughput difference.)*
 
 ---
 
@@ -58,7 +58,7 @@ Qwen4-35B-A3B is uniquely well-matched to host-RAM KV offloading:
 - **Minimal PCIe Transfer per Turn**: Retrieving and staging top-scored pages from Host RAM into the 16K GPU working window (e.g., `stage_in = 240` blocks × 32 tokens = 7,680 tokens in the 83K needle run) transfers only **~79.7 MiB** across PCIe (< 3 ms on PCIe 4.0/5.0 x16). Combined with GPU-resident GDN states, decode stays at **171–209 tok/s** even at **203K tokens** (12.4× GPU window) and prefill hits **5,941 tok/s**.
 - **20.5B FP8 PLE Offload (`per_layer_token_embd`, 19.53 GiB `F8_E4M3`)**: Sparse O(1) row lookup per token; offloading from VRAM to RAM (`-lzm off -ot per_layer_token_embd=CPU`) or NVMe SSD (`-lzm auto`) removes 19.5 GiB from GPU VRAM with **~1% throughput difference** (`295.5` vs `292.4 tok/s`).
 
-#### End-to-End VRAM & Host RAM Budget (RTX 5090 32 GB, Variant 2 `Q8Dense` + `ple-FP8`, `q8_0` KV)
+#### End-to-End VRAM & Host RAM Budget (RTX 5090 32 GB, Single-File `Q8Dense` 39.7 GiB, `q8_0` KV)
 
 | Context & Speculation Mode | GPU VRAM (Net) | Host RAM — RAM-Resident PLE (`-lzm off -ot`) | Host RAM — NVMe Lazy PLE (`-lzm auto`) | Recommended System RAM |
 |---|---:|---:|---:|---|
@@ -112,7 +112,10 @@ Hardware: Single NVIDIA GeForce RTX 5090 (32,607 MiB VRAM), CUDA 13.2, VS2026 Bu
 | `K2` | **V2 + `ple-FP8` + `DFlash2-Q8` + Vision (5-Way)** | 262,144 | 92–2,114 | **+23.2 GiB** | 994.4 tok/s | **269.2** (Math) / 164.4 (Tech) / 127.9 (Vis) | Math✅ Tool✅ EN/ZH✅ Vision OCR✅ (3.01s) |
 | `K2b` | **V2 + `ple-FP8` + Built-in `MTP` + Vision** | 262,144 | 92–2,114 | +24.3 GiB | 994.3 tok/s | 193.3 (Math) / **170.9** (Tech) / **148.1** (Vis) | Math✅ Tool✅ EN/ZH✅ Vision OCR✅ (**48.2% accept**, 2.81s) |
 | `K3` | **V2 + `ple-FP8` + `DFlash2-Q8` (203K 3-Needle, 12.4× GPU budget)** | **524,288** | **202,868** | **+22.1 GiB** | **5,941.0 tok/s** (34.1s) | **171.0 (T1) / 209.4 (T2)** | **3/3 verbatim hit @ 20K / 101K / 178K**, T2 prefix hit **202,867/203,041** (2.25s), `7419+9931=17350` ✅ |
-| `K3m` | **V2 + `ple-FP8` + `DFlash2-Q8` (Full 1M Context)** | **1,048,576** | 96 | **+21.9 GiB** | 788.3 tok/s | **244.6 tok/s** | 1M logical context initialized & verified with **7.2 GiB VRAM free** ✅ |
+| `K3m` | **V2 `Q8Dense` + `DFlash2-Q8` + Vision (Full 1M Context)** | **1,048,576** | 92–2,114 | **+23.2 GiB** | 851.6 tok/s | **249.8 tok/s** | 1M + Vision verified with **5.9 GiB VRAM free** ✅ |
+| `K3mt` | **V2 `Q8Dense` + Built-in `MTP` + Vision (Full 1M Context)** | **1,048,576** | 92–2,114 | +27.7 GiB (`f16` draft) | 996.9 tok/s | 143.0 (Math) / 136.2 (Tech) | 1M + MTP + Vision OCR verified (2.89s); `--spec-kv-dtype q8_0` saves ~1.5 GiB |
+| `K2s` | **Single-File `Q8Dense` (no `--ple`) + `DFlash2-Q8` + Vision** | 262,144 | 92–2,114 | **+23.2 GiB** | 840.9 tok/s | **250.0 tok/s** | Identical VRAM to split V2; 2.82s Vision OCR ✅ |
+| `LMS` | **LM Studio `0.4.30+2` (`CUDA 2.86.0`) + Single-File `Q8Dense` (`lazyMode: Auto`) + `DFlash2-Q8` + Vision** | 32,768 | 92–4,076 | +23.0–24.3 GiB | 708.3 tok/s | **213.1 tok/s** (Tech) | Default `On-Demand Tensor Loading: Auto`, Vision OCR 3.72s ✅ |
 | `K4` | V1 (`BF16Dense`) + `DFlash2-Q8` | 262,144 | 96 | +23.9 GiB | 890.5 tok/s | 209.5 tok/s | Math✅ Tool✅ EN/ZH✅ |
 
 ### B. Stock `llama.cpp b13024` Baseline & Variant 1 vs Variant 2 Accuracy Check (`-c 32768 -np 1`)

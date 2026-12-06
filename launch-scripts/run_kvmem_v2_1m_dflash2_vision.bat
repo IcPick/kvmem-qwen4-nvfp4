@@ -1,15 +1,14 @@
 @echo off
-REM Full 1M Logical Context + DFlash2-Q8_0 + Vision mmproj on RTX 5090 (32 GB VRAM) + >=48 GB RAM
-REM Variant 2 (Q8Dense + split FP8 PLE) + KVMem 1M (1,048,576) + DFlash2-Q8_0 + Vision
-REM Tip: If system RAM <=32 GB, omit "-lzm off -ot per_layer_token_embd=CPU" (default -lzm auto streams PLE from NVMe SSD).
+REM Full 1M Logical Context + Single-File Q8Dense + DFlash2-Q8_0 + Vision mmproj
+REM Verified RTX 5090 (32 GB): ~23.2 GiB peak net VRAM, 249.8 tok/s math / 2.81s Vision OCR
+REM Tip: If host RAM <= 32 GB, omit "-lzm off -ot per_layer_token_embd=CPU" (default -lzm auto streams PLE off NVMe SSD).
 setlocal
 set "MODEL_DIR=%~dp0.."
 set "KVMEM_BIN=%MODEL_DIR%\llama-kvmem-server.exe"
 if not exist "%KVMEM_BIN%" set "KVMEM_BIN=llama-kvmem-server.exe"
 
 "%KVMEM_BIN%" ^
-  -m "%MODEL_DIR%\Qwen4-35B-A3B-Heretic-NVFP4-Q8Dense-NoPLE.gguf" ^
-  --ple "%MODEL_DIR%\ple-Qwen4-35B-A3B-Heretic-FP8.gguf" ^
+  -m "%MODEL_DIR%\Qwen4-35B-A3B-Heretic-NVFP4-Q8Dense.gguf" ^
   --mmproj "%MODEL_DIR%\mmproj-Qwen4-35B-A3B-Heretic-BF16.gguf" ^
   -lzm off -ot per_layer_token_embd=CPU ^
   -ngl 99 -c 1048576 -fa on -ctk q8_0 -ctv q8_0 ^

@@ -1,15 +1,14 @@
 @echo off
-REM Recommended Daily Driver on RTX 5090 (32 GB VRAM) + >=32 GB RAM
-REM Variant 2 (Q8Dense + split FP8 PLE) + KVMem 256K + DFlash2-Q8_0 + Vision mmproj
-REM Verified RTX 5090: ~22.4 GiB net VRAM, 269 tok/s decode, 5-way full stack
+REM 256K KVMem + Single-File Q8Dense (39.7 GiB, ~22.5-23.2 GiB VRAM) + DFlash2-Q8_0 + Vision mmproj
+REM Verified RTX 5090 (32 GB): 250-269 tok/s math/code, 2.82s Vision OCR
+REM Tip: If host RAM <= 32 GB, omit "-lzm off -ot per_layer_token_embd=CPU" (default -lzm auto streams PLE off NVMe SSD).
 setlocal
 set "MODEL_DIR=%~dp0.."
 set "KVMEM_BIN=%MODEL_DIR%\llama-kvmem-server.exe"
 if not exist "%KVMEM_BIN%" set "KVMEM_BIN=llama-kvmem-server.exe"
 
 "%KVMEM_BIN%" ^
-  -m "%MODEL_DIR%\Qwen4-35B-A3B-Heretic-NVFP4-Q8Dense-NoPLE.gguf" ^
-  --ple "%MODEL_DIR%\ple-Qwen4-35B-A3B-Heretic-FP8.gguf" ^
+  -m "%MODEL_DIR%\Qwen4-35B-A3B-Heretic-NVFP4-Q8Dense.gguf" ^
   --mmproj "%MODEL_DIR%\mmproj-Qwen4-35B-A3B-Heretic-BF16.gguf" ^
   -lzm off -ot per_layer_token_embd=CPU ^
   -ngl 99 -c 262144 -fa on -ctk q8_0 -ctv q8_0 ^
