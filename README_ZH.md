@@ -44,8 +44,10 @@
 
 | 模式 | `--temp` | `--top-p` | `--top-k` | `--min-p` | `--presence-penalty` | `--repeat-penalty` | 思考开关 |
 |---|---:|---:|---:|---:|---:|---:|---|
-| **思考模式（默认）** | `1.0` | `0.95` | `20` | `0.0` | `0.0` | `1.0` | 默认开启（`reasoning_effort="high"`，`preserve_thinking=True`） |
-| **非思考模式（直答）** | `0.7` | `0.80` | `20` | `0.0` | `1.5` | `1.0` | `--reasoning-effort none`（KVMem）/ `--reasoning off`（原版 `llama-server`） |
+| **思考模式（默认）** | `1.0` | `0.95` | `20` | `0.0` | `0.0` | `1.0` | **KVMem：`--enable-thinking`（必加）** / 原版：`--reasoning auto` |
+| **非思考模式（直答）** | `0.7` | `0.80` | `20` | `0.0` | `1.5` | `1.0` | KVMem：`--no-think` / 原版：`--reasoning off` |
+
+*(注：`llama-kvmem-server.exe` 默认 `enable_thinking=false` 并会注入 Jinja 模板参数；显式加上 `--enable-thinking` 可避免前端发送 `reasoning_effort=xhigh/high/low` 时触发 `Conflicting thinking settings` 报错。)*
 
 ---
 

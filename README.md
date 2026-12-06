@@ -44,8 +44,10 @@ All 6 `.bat` launchers ship with the official `Qwen/Qwen4-35B-A3B` **Thinking Mo
 
 | Mode | `--temp` | `--top-p` | `--top-k` | `--min-p` | `--presence-penalty` | `--repeat-penalty` | Thinking Switch |
 |---|---:|---:|---:|---:|---:|---:|---|
-| **Thinking (Default)** | `1.0` | `0.95` | `20` | `0.0` | `0.0` | `1.0` | Default (`reasoning_effort="high"`, `preserve_thinking=True`) |
-| **Non-thinking (Direct)** | `0.7` | `0.80` | `20` | `0.0` | `1.5` | `1.0` | `--reasoning-effort none` (KVMem) / `--reasoning off` (stock `llama-server`) |
+| **Thinking (Default)** | `1.0` | `0.95` | `20` | `0.0` | `0.0` | `1.0` | **KVMem: `--enable-thinking` (required)** / Stock: `--reasoning auto` |
+| **Non-thinking (Direct)** | `0.7` | `0.80` | `20` | `0.0` | `1.5` | `1.0` | KVMem: `--no-think` / Stock: `--reasoning off` |
+
+*(Note: `llama-kvmem-server.exe` defaults `enable_thinking=false` and injects it into Jinja kwargs; passing `--enable-thinking` prevents `Conflicting thinking settings: enable_thinking=false with reasoning_effort=xhigh` errors in frontends that send `reasoning_effort`.)*
 
 ---
 
