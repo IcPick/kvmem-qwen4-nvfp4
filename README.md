@@ -48,6 +48,28 @@ This repository upgrades KVMem's `llama.cpp` backend to **`b13024`** and bridges
 - Added **`-lzm, --lazy-mode on|off|auto`** (explicit control over on-demand SSD lazy PLE streaming vs RAM-resident PLE).
 - Auto-bypasses legacy Qwen3.5 `ReplaySSM` `n_max<=5` startup guard when `--spec-type draft-dflash` is selected (unlocks `n_max=7` for Qwen4's `block_size=8` DFlash2).
 
+### C. Why Qwen4 + KVMem PCIe Offload Incurs Near-Zero Throughput Loss (Memory Budget Breakdown)
+
+Qwen4-35B-A3B is uniquely well-matched to host-RAM KV offloading:
+- **Sparse 35B-A3B Active Compute**: 40 trunk layers × 256 routed experts with only **8 routed + 1 shared expert active per token (~3B active parameters)** — only ~3.1% of MoE weights are touched per decode step.
+- **Only 1/4 of Layers Produce KV Cache**: 30 of 40 layers are **Gated DeltaNet (GDN)** linear-recurrence layers occupying a constant **62.8 MiB** O(1) GPU state (`recurrent_bytes = 62,914,560`, `conv_bytes = 2,949,120`). Only **10 of 40 layers (1/4)** are full-attention QSA layers (`2 KV heads × 256 head_dim`):
+  - **Per-token KV size**: exact **10.625 KiB/token** in `q8_0` (**20.0 KiB/token** in `f16`).
+  - **Full Host-RAM KV footprint (`q8_0`)**: **2.66 GiB @ 256K**, **5.31 GiB @ 512K**, **10.63 GiB @ 1M** (vs ~170–181 MiB resident on GPU for the fixed `--kvmem-budget 16384` active window).
+- **Minimal PCIe Transfer per Turn**: Retrieving and staging top-scored pages from Host RAM into the 16K GPU working window (e.g., `stage_in = 240` blocks × 32 tokens = 7,680 tokens in the 83K needle run) transfers only **~79.7 MiB** across PCIe (< 3 ms on PCIe 4.0/5.0 x16). Combined with GPU-resident GDN states, decode stays at **171–209 tok/s** even at **203K tokens** (12.4× GPU window) and prefill hits **5,941 tok/s**.
+- **20.5B FP8 PLE Offload (`per_layer_token_embd`, 19.53 GiB `F8_E4M3`)**: Sparse O(1) row lookup per token; offloading from VRAM to RAM (`-lzm off -ot per_layer_token_embd=CPU`) or NVMe SSD (`-lzm auto`) removes 19.5 GiB from GPU VRAM with **~1% throughput difference** (`295.5` vs `292.4 tok/s`).
+
+#### End-to-End VRAM & Host RAM Budget (RTX 5090 32 GB, Variant 2 `Q8Dense` + `ple-FP8`, `q8_0` KV)
+
+| Context & Speculation Mode | GPU VRAM (Net) | Host RAM — RAM-Resident PLE (`-lzm off -ot`) | Host RAM — NVMe Lazy PLE (`-lzm auto`) | Recommended System RAM |
+|---|---:|---:|---:|---|
+| 256K KVMem + DFlash2-Q8 + Vision | ~23.2 GiB | ~23–25 GiB *(19.5G PLE + ~2.7G KV)* | ~5–8 GiB *(PLE mmap on SSD)* | 32 GB (`-lzm auto`) / 48–64 GB (RAM PLE) |
+| 256K KVMem + Built-in MTP + Vision | ~24.3 GiB | ~23–25 GiB | ~5–8 GiB | 32 GB (`-lzm auto`) / 48–64 GB (RAM PLE) |
+| 512K KVMem + DFlash2-Q8 (203K verified) | ~22.1 GiB | ~26–28 GiB *(19.5G PLE + ~5.3G KV)* | ~8–11 GiB | 32 GB (`-lzm auto`) / 48–64 GB (RAM PLE) |
+| 1M KVMem + DFlash2-Q8 (+ Vision) | ~21.9–23.2 GiB | ~32–36 GiB *(19.5G PLE + ~10.6G KV)* | ~13–17 GiB | 32 GB (`-lzm auto`) / 64 GB (RAM PLE + multi-session) |
+| 1M KVMem + Built-in MTP + Vision | ~26–27 GiB (`--spec-kv-dtype q8_0`) | ~32–36 GiB | ~13–17 GiB | 32 GB (`-lzm auto`) / 64 GB (RAM PLE) |
+
+*(Note: KVMem defaults to `--kvmem-host-mib 16384` [16 GiB shared host KV cap] across `--kvmem-sessions 4`. Increase `--kvmem-host-mib` if retaining multiple simultaneous 1M sessions in RAM.)*
+
 ---
 
 ## 3. Complete Engineering Report: 5 Real Bugs Found & Fixed
