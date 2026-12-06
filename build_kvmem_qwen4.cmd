@@ -1,9 +1,9 @@
 @echo off
-cd /d C:\q4work
+setlocal
+set "SRC=%~dp0."
+set "BUILD=%~dp0build-llamacpp"
 call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" x64
 if errorlevel 1 exit /b 1
-set SRC=C:\q4work\kvmem-qwen4
-set BUILD=C:\q4work\kvmem-qwen4\build-llamacpp
 echo === CONFIGURE KVMem Qwen4 (llama.cpp b13024 / sm_120a / CUDA 13.2) ===
 "C:\Program Files\CMake\bin\cmake.exe" -S "%SRC%" -B "%BUILD%" -G Ninja ^
   -DCMAKE_BUILD_TYPE=Release ^

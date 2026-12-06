@@ -23,7 +23,6 @@
    - `run_kvmem_v2_1m_dflash2.bat` — **Full 1M Context (Text Only)**: 1,048,576 context + DFlash2-Q8 (~21.9 GiB net VRAM, **244.6 tok/s**).
    - `run_kvmem_v2_1m_dflash2_vision.bat` — **Full 1M Context + DFlash2-Q8 + Vision**: 1,048,576 context + DFlash2-Q8 + Vision (~23.2 GiB peak net VRAM, **249.8 tok/s** math / 2.81s OCR).
    - `run_kvmem_v2_1m_mtp_vision.bat` — **Full 1M Context + Built-in MTP + Vision**: 1,048,576 context + Built-in MTP (`--spec-kv-dtype q8_0`) + Vision (~26–27 GiB peak net VRAM, verified on 32 GB RTX 5090).
-   - `run_kvmem_v1_256k_dflash2.bat` — Single-file lossless `BF16Dense` + 256K KVMem + DFlash2-Q8.
    - `run_llamacpp_v2_dflash2.bat` — Stock `llama.cpp >= b13004` non-KVMem max-throughput mode (up to **296.7 tok/s**).
 
 *(If host RAM is ≤ 32 GB, remove `-lzm off -ot per_layer_token_embd=CPU` so default `-lzm auto` streams the 19.5 GiB FP8 PLE table lazily off NVMe SSD with ~1% throughput difference.)*
@@ -165,7 +164,7 @@ Hardware: Single NVIDIA GeForce RTX 5090 (32,607 MiB VRAM), CUDA 13.2, VS2026 Bu
 ├── patches/
 │   ├── llamacpp-b13024-kvmem-qwen4.patch       # Consolidated KVMem + Qwen4 patch vs llama.cpp b13024
 │   └── llamacpp-b13024-converter-fixes.patch   # Upstream b13024 --ple-only & DFlash2 converter fixes
-├── launch-scripts/                             # 7 turnkey Windows .bat launchers
+├── launch-scripts/                             # 6 turnkey Windows .bat launchers
 ├── build_kvmem_qwen4.cmd                       # Reproducible Windows Ninja + CUDA 13.2 build script
 └── CMakeLists.txt
 ```
