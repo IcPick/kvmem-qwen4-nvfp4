@@ -28,7 +28,7 @@
    - NVIDIA Blackwell 架构显卡（`sm_120a`：RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell）及新版 NVIDIA 驱动
    - **CUDA 13.2 Runtime**（`cublas64_13.dll`、`cublasLt64_13.dll` 位于 `PATH` 或与 `llama-kvmem-server.exe` 同目录）
    - Visual C++ 2022/2026 x64 运行库
-3. 双击 `launch-scripts/` 下对应场景的启动脚本（所有 `v2` 脚本均指向通用单文件 `Qwen4-35B-A3B-Heretic-NVFP4-Q8Dense.gguf`，磁盘 39.7 GiB → 显存 ~21.9–23.2 GiB，无需 `--ple` 参数；同时仍兼容 `--ple`/`--shard` 拆包用法）：
+3. 双击 `launch-scripts/` 下对应场景的启动脚本（所有 `v2` 脚本均指向通用单文件 `Qwen4-35B-A3B-Uncensored-NVFP4-Q8Dense.gguf`，磁盘 39.7 GiB → 显存 ~21.9–23.2 GiB，无需 `--ple` 参数；同时仍兼容 `--ple`/`--shard` 拆包用法）：
    - `run_kvmem_v2_256k_dflash2_vision.bat` — **主力推荐**：256K KVMem + DFlash2-Q8 + 视觉（净显存 ~22.5–23.2 GiB，数学/文本 **250–269 tok/s**，视觉 OCR 2.82s）。
    - `run_kvmem_v2_256k_mtp_vision.bat` — **高频识图/OCR 专用**：256K KVMem + 内置 MTP + 视觉（净显存 ~24.3 GiB，**视觉 OCR 148 tok/s @ 48.2% 草稿接收率**，零额外草稿文件）。
    - `run_kvmem_v2_1m_dflash2.bat` — **完整 1M 纯文本上下文**：1,048,576 上下文 + DFlash2-Q8（净显存 ~21.9 GiB，**244.6 tok/s**）。
@@ -111,7 +111,7 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 
 ## 4. 深度实测对比：DFlash2 与内置 MTP（含视觉场景）
 
-为何社区常称 DFlash *“不支持视觉，需改用 MTP”*？在 `llama-kvmem-server.exe` 中用完全相同的提示词与高密度测试图（`qwen4_heretic_1k_poster.png`，2,114 token 识图回合）进行了同台实测：
+为何社区常称 DFlash *“不支持视觉，需改用 MTP”*？在 `llama-kvmem-server.exe` 中用完全相同的提示词与高密度信息图（2,114 token 识图回合）进行了同台实测：
 
 | 模式（KVMem 256K + V2 NVFP4 + `ple-FP8` + 视觉） | 净显存 | 数学 / 代码 `tg` | 技术文本（512 tok）`tg` | **视觉 OCR `tg` 与耗时** | **视觉 OCR 草稿接收率** |
 |---|---:|---:|---:|---:|---:|

@@ -11,7 +11,7 @@ set "KVMEM_BIN=%MODEL_DIR%\llama-kvmem-server.exe"
 if not exist "%KVMEM_BIN%" set "KVMEM_BIN=llama-kvmem-server.exe"
 
 "%KVMEM_BIN%" ^
-  -m "%MODEL_DIR%\Qwen4-35B-A3B-Heretic-NVFP4-Q8Dense.gguf" ^
+  -m "%MODEL_DIR%\Qwen4-35B-A3B-Uncensored-NVFP4-Q8Dense.gguf" ^
   -lzm off -ot per_layer_token_embd=CPU ^
   -ngl 99 -c 1048576 -fa on -ctk q8_0 -ctv q8_0 ^
   --kvmem --kvmem-budget 16384 --kvmem-gen-reserve 1024 ^

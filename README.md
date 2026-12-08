@@ -28,7 +28,7 @@
    - NVIDIA Blackwell GPU (`sm_120a`: RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell) + recent NVIDIA Driver
    - **CUDA 13.2 Runtime** (`cublas64_13.dll`, `cublasLt64_13.dll` on `PATH` or next to `llama-kvmem-server.exe`)
    - Visual C++ 2022/2026 x64 Redistributable
-3. Double-click the launcher matching the target workflow in `launch-scripts/` (all `v2` launchers target the universal single-file `Qwen4-35B-A3B-Heretic-NVFP4-Q8Dense.gguf`, 39.7 GiB on disk → ~21.9–23.2 GiB VRAM, no `--ple` required; `--ple`/`--shard` remains supported for split PLE workflows):
+3. Double-click the launcher matching the target workflow in `launch-scripts/` (all `v2` launchers target the universal single-file `Qwen4-35B-A3B-Uncensored-NVFP4-Q8Dense.gguf`, 39.7 GiB on disk → ~21.9–23.2 GiB VRAM, no `--ple` required; `--ple`/`--shard` remains supported for split PLE workflows):
    - `run_kvmem_v2_256k_dflash2_vision.bat` — **Recommended Daily Driver**: 256K KVMem + DFlash2-Q8 + Vision (~22.5–23.2 GiB net VRAM, **250–269 tok/s** text/math, 2.82s Vision OCR).
    - `run_kvmem_v2_256k_mtp_vision.bat` — **Vision/OCR-Heavy Mode**: 256K KVMem + Built-in MTP + Vision (~24.3 GiB net VRAM, **148 tok/s Vision OCR @ 48.2% draft accept**, zero external draft file).
    - `run_kvmem_v2_1m_dflash2.bat` — **Full 1M Context (Text Only)**: 1,048,576 context + DFlash2-Q8 (~21.9 GiB net VRAM, **244.6 tok/s**).
@@ -111,7 +111,7 @@ Every bug below was caught by end-to-end hardware verification on RTX 5090 and p
 
 ## 4. Deep-Dive Comparison: DFlash2 vs Built-in MTP (With Vision)
 
-Why is DFlash often described as *"unsupported for Vision, use MTP instead"*? Both modes were benchmarked side-by-side inside `llama-kvmem-server.exe` on identical prompts and images (2,114-token OCR turn on `qwen4_heretic_1k_poster.png`):
+Why is DFlash often described as *"unsupported for Vision, use MTP instead"*? Both modes were benchmarked side-by-side inside `llama-kvmem-server.exe` on identical prompts and images (2,114-token dense infographic OCR turn):
 
 | Mode (KVMem 256K + V2 NVFP4 + `ple-FP8` + Vision) | Net VRAM | Math / Code `tg` | Tech Prose (512 tok) `tg` | **Vision OCR `tg` & Wall** | **Vision OCR Draft Accept** |
 |---|---:|---:|---:|---:|---:|
