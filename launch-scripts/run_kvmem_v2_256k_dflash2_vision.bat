@@ -1,5 +1,5 @@
 @echo off
-REM 256K KVMem + Single-File Q8Dense (39.7 GiB, ~22.5-23.2 GiB VRAM) + DFlash2-Q8_0 + Vision mmproj
+REM 256K KVMem + Single-File NVFP4 (39.7 GiB, ~22.5-23.2 GiB VRAM) + DFlash2-Q8_0 + Vision mmproj
 REM Verified RTX 5090 (32 GB): 250-269 tok/s math/code, 2.82s Vision OCR
 REM Auto Thinking & Dual-Mode Sampling: --reasoning auto (default) auto-enables Qwen4 thinking,
 REM syncs reasoning_effort (xhigh/high/low/off/none) with zero Jinja conflicts, and auto-switches
@@ -11,7 +11,7 @@ set "KVMEM_BIN=%MODEL_DIR%\llama-kvmem-server.exe"
 if not exist "%KVMEM_BIN%" set "KVMEM_BIN=llama-kvmem-server.exe"
 
 "%KVMEM_BIN%" ^
-  -m "%MODEL_DIR%\Qwen4-35B-A3B-Direct-NVFP4-Q8Dense.gguf" ^
+  -m "%MODEL_DIR%\Qwen4-35B-A3B-Direct-abliterated-NVFP4.gguf" ^
   --mmproj "%MODEL_DIR%\mmproj-Qwen4-35B-A3B-BF16.gguf" ^
   -lzm off -ot per_layer_token_embd=CPU ^
   -ngl 99 -c 262144 -fa on -ctk q8_0 -ctv q8_0 ^
