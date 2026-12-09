@@ -14,7 +14,7 @@
 
 <p align="center">
   <b>配套无损 NVFP4 GGUF 模型包（Hugging Face）：</b>
-  <a href="https://huggingface.co/IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF/blob/main/README_ZH.md"><code>IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF</code></a><br/>
+  <a href="https://huggingface.co/IceTick/Qwen4-35B-A3B-Direct-MTP-DFlash2-NVFP4-GGUF/blob/main/README_ZH.md"><code>IceTick/Qwen4-35B-A3B-Direct-MTP-DFlash2-NVFP4-GGUF</code></a><br/>
   <b>Windows RTX 5090 预编译发布包：</b>
   <a href="https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases"><code>kvmem-qwen4-win-x64-cu132-sm120a.zip</code></a>
 </p>
@@ -23,12 +23,12 @@
 
 ## 1. 开箱即用指南（Windows 预编译版）
 
-1. 从 [Releases](https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases) 下载 **`kvmem-qwen4-win-x64-cu132-sm120a.zip`**，解压至存放 [Hugging Face](https://huggingface.co/IceTick/Qwen4-35B-A3B-Uncensored-MTP-Dflash2-NVFP4-GGUF/blob/main/README_ZH.md) `.gguf` 权重文件的同一目录。
+1. 从 [Releases](https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases) 下载 **`kvmem-qwen4-win-x64-cu132-sm120a.zip`**，解压至存放 [Hugging Face](https://huggingface.co/IceTick/Qwen4-35B-A3B-Direct-MTP-DFlash2-NVFP4-GGUF/blob/main/README_ZH.md) `.gguf` 权重文件的同一目录。
 2. **运行环境要求**：
    - NVIDIA Blackwell 架构显卡（`sm_120a`：RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell）及新版 NVIDIA 驱动
    - **CUDA 13.2 Runtime**（`cublas64_13.dll`、`cublasLt64_13.dll` 位于 `PATH` 或与 `llama-kvmem-server.exe` 同目录）
    - Visual C++ 2022/2026 x64 运行库
-3. 双击 `launch-scripts/` 下对应场景的启动脚本（所有 `v2` 脚本均指向通用单文件 `Qwen4-35B-A3B-Uncensored-NVFP4-Q8Dense.gguf`，磁盘 39.7 GiB → 显存 ~21.9–23.2 GiB，无需 `--ple` 参数；同时仍兼容 `--ple`/`--shard` 拆包用法）：
+3. 双击 `launch-scripts/` 下对应场景的启动脚本（所有 `v2` 脚本均指向通用单文件 `Qwen4-35B-A3B-Direct-NVFP4-Q8Dense.gguf`，磁盘 39.7 GiB → GPU 显存 ~21.0–23.2 GiB 且 256K–1M KV 卸载至主机内存，无需 `--ple` 参数；同时仍兼容 `--ple`/`--shard` 拆包用法）：
    - `run_kvmem_v2_256k_dflash2_vision.bat` — **主力推荐**：256K KVMem + DFlash2-Q8 + 视觉（净显存 ~22.5–23.2 GiB，数学/文本 **250–269 tok/s**，视觉 OCR 2.82s）。
    - `run_kvmem_v2_256k_mtp_vision.bat` — **高频识图/OCR 专用**：256K KVMem + 内置 MTP + 视觉（净显存 ~24.3 GiB，**视觉 OCR 148 tok/s @ 48.2% 草稿接收率**，零额外草稿文件）。
    - `run_kvmem_v2_1m_dflash2.bat` — **完整 1M 纯文本上下文**：1,048,576 上下文 + DFlash2-Q8（净显存 ~21.9 GiB，**244.6 tok/s**）。
