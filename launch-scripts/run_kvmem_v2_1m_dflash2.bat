@@ -16,6 +16,6 @@ if not exist "%KVMEM_BIN%" set "KVMEM_BIN=llama-kvmem-server.exe"
   -ngl 99 -c 1048576 -fa on -ctk q8_0 -ctv q8_0 ^
   --kvmem --kvmem-budget 16384 --kvmem-gen-reserve 1024 ^
   --spec-type draft-dflash ^
-  --spec-draft-model "%MODEL_DIR%\dflash2-Qwen4-35B-A3B-Q8_0.gguf" ^
+  --spec-draft-model "%MODEL_DIR%\Qwen4-35B-A3B-speculative-dflash2-Q8_0.gguf" ^
   --spec-draft-n-max 7 ^
   --host 127.0.0.1 --port 8081

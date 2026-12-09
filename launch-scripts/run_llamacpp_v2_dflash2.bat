@@ -14,7 +14,7 @@ set "LLAMA_BIN=llama-server.exe"
   -lzm off -ot per_layer_token_embd=CPU ^
   -ngl 99 -c 32768 -np 1 -fa on -ctk q8_0 -ctv q8_0 ^
   --spec-type draft-dflash2 ^
-  --spec-draft-model "%MODEL_DIR%\dflash2-Qwen4-35B-A3B-Q8_0.gguf" ^
+  --spec-draft-model "%MODEL_DIR%\Qwen4-35B-A3B-speculative-dflash2-Q8_0.gguf" ^
   --spec-draft-n-max 7 ^
   --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --presence-penalty 0.0 --repeat-penalty 1.0 ^
   --host 127.0.0.1 --port 8081
