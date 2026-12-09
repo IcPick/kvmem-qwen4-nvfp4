@@ -2731,10 +2731,53 @@ bool llama_memory_kvmem::prepare_working_set(uint32_t n_new_tokens) {
 
     if (need_offload) {
         try {
-            const auto fixed=store.query_fixed_blocks(incoming);
+            auto fixed = store.query_fixed_blocks(incoming);
             // Fixed sink/recent/media pages are already resident, apart from the new append.
-            for(auto id:fixed) if(!std::binary_search(candidates.begin(),candidates.end(),id))
+            for (auto id : fixed) if (!std::binary_search(candidates.begin(), candidates.end(), id))
                 throw std::runtime_error("KVMem pressure would recall a cold mandatory page");
+            if (explicit_spans_ && !turn_spans_.pressure_keep.empty() && budget_blocks > 0) {
+                // Keep resident blocks from the active user turn and the current
+                // turn's newly appended payload (e.g. long tool outputs) pinned
+                // during prefill/decode pressure, capped to leave room for
+                // attention-scored context and skipping media groups so budget
+                // invariants are never violated.
+                const size_t protect_cap = std::max<size_t>(
+                    fixed.size(),
+                    std::min<size_t>(budget_blocks, (size_t) ((budget_blocks * 3u) / 4u)));
+                const auto & media = store.media_ranges();
+                auto is_media_block = [&](uint32_t id) -> bool {
+                    const uint32_t b_start = id * block_tokens_;
+                    const uint32_t b_end = b_start + block_tokens_;
+                    for (const auto & mr : media) {
+                        if (b_start < mr.second && b_end > mr.first) return true;
+                    }
+                    return false;
+                };
+                std::vector<uint8_t> in_fixed(store.block_count(), 0);
+                for (uint32_t id : fixed) if (id < in_fixed.size()) in_fixed[id] = 1;
+                const uint32_t user_cap = std::max<uint32_t>(8u, budget_blocks / 8u);
+                for (size_t ri = 0; ri < turn_spans_.pressure_keep.size() && fixed.size() < protect_cap; ++ri) {
+                    const auto & r = turn_spans_.pressure_keep[ri];
+                    if (r.end <= r.begin) continue;
+                    const uint32_t b0 = (uint32_t) r.begin / block_tokens_;
+                    const uint32_t b1 = std::min<uint32_t>(
+                        store.block_count(),
+                        ((uint32_t) r.end + block_tokens_ - 1u) / block_tokens_);
+                    const uint32_t range_cap = (ri == 0 && turn_spans_.pressure_keep.size() > 1)
+                        ? user_cap : budget_blocks;
+                    uint32_t added = 0;
+                    for (uint32_t id = b1; id > b0 && fixed.size() < protect_cap && added < range_cap; --id) {
+                        const uint32_t blk = id - 1u;
+                        if (in_fixed[blk]) continue;
+                        if (!std::binary_search(candidates.begin(), candidates.end(), blk)) continue;
+                        if (is_media_block(blk)) continue;
+                        in_fixed[blk] = 1;
+                        fixed.push_back(blk);
+                        ++added;
+                    }
+                }
+                std::sort(fixed.begin(), fixed.end());
+            }
             const auto selected=store.pick_scored_blocks(candidates,feedback_.pressure_scores(starts),fixed,budget_blocks);
             if(native_contract_supported()) run_native_transaction(selected,NativePurpose::Pressure);
             else {
@@ -4713,7 +4756,7 @@ void llama_memory_kvmem::retr_perf_print() {
 }
 
 void llama_memory_kvmem::set_turn_spans(const llama_kvmem_turn_spans & spans) {
-    for (const auto & ranges : {spans.query, spans.mandatory}) {
+    for (const auto & ranges : {spans.query, spans.mandatory, spans.pressure_keep}) {
         for (const auto & r : ranges) {
             if (r.begin < 0 || r.end < r.begin) throw std::invalid_argument("invalid KVMem row range");
         }

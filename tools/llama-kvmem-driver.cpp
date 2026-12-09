@@ -1429,6 +1429,15 @@ static bool run_prefill_multimodal(LlamaEngineState & st, kvmem::RequestControl 
         llama_kvmem_set_request_span(query, eval_end, st.kparams.force_pos);
         llama_kvmem_turn_spans spans;
         spans.mandatory = {{query, eval_end}};
+        // Protect the active user query and this turn's newly arriving span
+        // (such as multi-kilotoken tool outputs during continuations) from
+        // mid-turn prefill/decode pressure eviction while resident.
+        if (user_end > user_begin) {
+            spans.pressure_keep.push_back({user_begin, user_end});
+        }
+        if (eval_end > query) {
+            spans.pressure_keep.push_back({query, eval_end});
+        }
         spans.replay_begin = query;
         if (!continuation) spans.query = capture_user
             ? std::vector<llama_kvmem_row_range>{{user_begin, user_end}}

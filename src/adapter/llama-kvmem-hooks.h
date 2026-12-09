@@ -260,6 +260,7 @@ void kvmem_record_transfer(int cuda_kind, uint64_t bytes);
 struct llama_kvmem_turn_spans {
     std::vector<llama_kvmem_row_range> query;
     std::vector<llama_kvmem_row_range> mandatory;
+    std::vector<llama_kvmem_row_range> pressure_keep;
     int32_t replay_begin = 0;
 };
 LLAMA_API void llama_kvmem_set_graph_messages(const std::vector<kvmem::GraphMessageSpan>&);
