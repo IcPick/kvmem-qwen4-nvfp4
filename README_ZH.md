@@ -93,9 +93,9 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 
 ---
 
-## 3. 完整工程排障报告：实测捕获并修复的 7 项底层 Bug
+## 3. 完整工程排障报告：实测捕获并修复的 8 项底层 Bug
 
-以下 5 个问题均在 RTX 5090 端到端压测中定位并修复：
+以下 8 个问题均在 RTX 5090 端到端压测中定位并修复：
 
 | # | 组件与文件 | 根因 | 未修复后果 | 修复方式 |
 |---|---|---|---|---|
@@ -106,6 +106,7 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 | 5 | **KVMem + `qwen4exp` 内置 MTP**<br>`src/adapter/llama-memory-kvmem.cpp:5643` | `llama_kvmem_remove_logical(ctx_dft, ...)` 将独立的原生 `qwen4exp` MTP 上下文（`llama_memory_hybrid_idx`）误路由至目标模型 KVMem，而非裁切 `ctx_dft`。 | 内置 MTP 在校验阶段崩溃（`X=93 > Y=91`，HTTP 500）。 | 判断 `ctx` 是否实际持有 KVMem 内存；独立原生 `llama_memory_hybrid_idx` MTP 上下文改为裁切自身 KV + `mem_idx` + 循环状态。 |
 | 6 | **KVMem + `b13024` PEG 聊天解析器**<br>`tools/llama-kvmem-server.cpp` | `b13024` 的 `qwen3-coder.cpp` 改用 token 级 PEG 匹配 `<think>`、`</think>`、`<tool_call>`（`p.token(...)` 校验 `ctx.tokens[pos]`），而 KVMem 传入的是空 token ID 的纯字符串 `common_chat_input`。 | 流式与非流式前端均无法识别思考块（`reasoning_content`）与工具调用（`tool_calls`），原始 XML 标签直接漏进 `content`。 | 使用 `common_chat_input_tokenize(vocab, ...)` 编码 `pp.generation_prompt`，并在 `StreamChatOut`、`ResponsesStreamOut` 与 `parse_assistant_output` 中全链路喂入 `(piece, token_id)`。 |
 | 7 | **KVMem 思考与 `reasoning_effort` 全自动模式**<br>`tools/kvmem-chat-template.h`、`tools/llama-kvmem-server.cpp` | 服务端默认 `enable_thinking=false` 并强行注入 Jinja，且未根据客户端 `reasoning_effort` 自动翻转或识别 `"off"`。 | 前端壳传 `reasoning_effort=xhigh/high/low`（或开思考时传 `"off"`）会触发 Qwen4 模板冲突报错（`Conflicting thinking settings`）。 | 增加 `--reasoning auto` 默认自动探测模板思考能力，自动对齐 `reasoning_effort` 与 `enable_thinking`（`xhigh/high/low`→`true`、`off/none`→`false`），同时恢复按请求自动切换官方双档采样。 |
+| 8 | **KVMem 多轮工具续写压力驱逐盲区**<br>`src/adapter/llama-memory-kvmem.cpp`、`tools/llama-kvmem-driver.cpp`、`src/adapter/llama-kvmem-hooks.h` | 在 Agent 多轮提示词超 `16K` 显存预算且命中上一轮生成后终点（`state_.output > 0`）时，本轮新 prefill 进来的 `role="tool"` 块会被 `pressure_scores()` 打 `0.0` 分，一旦滑出 `recent_tokens=1024` 即在生成前被老提示词踢出显存，且 `turn_tool_continuation` 冻结了检索（`retrieve=false`）。 | 单次工具返回超 `1,024` tokens 时前半段静默丢失，原版 Stock 与 Direct 均出现严重失明、乱编 ID/URL 与思考死循环。 | 新增 `turn_spans_.pressure_keep` 在 prefill/decode 压力驱逐时保护当前活跃用户问题与本轮新到达的驻留块（上限为 3/4 预算且避让媒体块）。已在默认 `--kvmem-budget 16384` 下实测通过 30K–192K 多轮工具续写（单次工具返回 12.2K–165K tok）与 65K 大海捞针全绿验收。 |
 
 ---
 

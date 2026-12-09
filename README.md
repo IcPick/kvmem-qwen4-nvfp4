@@ -93,7 +93,7 @@ Qwen4-35B-A3B is uniquely well-matched to host-RAM KV offloading:
 
 ---
 
-## 3. Complete Engineering Report: 7 Real Bugs Found & Fixed
+## 3. Complete Engineering Report: 8 Real Bugs Found & Fixed
 
 Every bug below was caught by end-to-end hardware verification on RTX 5090 and patched cleanly:
 
@@ -106,6 +106,7 @@ Every bug below was caught by end-to-end hardware verification on RTX 5090 and p
 | 5 | **KVMem + `qwen4exp` Built-in MTP**<br>`src/adapter/llama-memory-kvmem.cpp:5643` | `llama_kvmem_remove_logical(ctx_dft, ...)` routed independent native `qwen4exp` MTP contexts (`llama_memory_hybrid_idx`) into the target's KVMem store instead of trimming `ctx_dft`. | Built-in MTP crashed on verify (`X=93 > Y=91`, HTTP 500). | Checked whether `ctx` actually owns KVMem memory; independent native `llama_memory_hybrid_idx` MTP contexts now trim their own KV + `mem_idx` + recurrent state cleanly. |
 | 6 | **KVMem + `b13024` PEG Chat Parser**<br>`tools/llama-kvmem-server.cpp` | `b13024`'s `qwen3-coder.cpp` matches `<think>`, `</think>`, `<tool_call>` via token-aware PEG (`p.token(...)` checking `ctx.tokens[pos]`), while KVMem passed string-only `common_chat_input` with `LLAMA_TOKEN_NULL` tokens. | Neither `<think>` (`reasoning_content`) nor `<tool_call>` (`tool_calls`) was extracted in streaming or non-streaming frontends; raw XML tags leaked into `content`. | Tokenized `pp.generation_prompt` via `common_chat_input_tokenize(vocab, ...)` and fed `(piece, token_id)` pairs into `StreamChatOut`, `ResponsesStreamOut`, and `parse_assistant_output`. |
 | 7 | **KVMem Thinking & `reasoning_effort` Auto Mode**<br>`tools/kvmem-chat-template.h`, `tools/llama-kvmem-server.cpp` | Server defaulted `enable_thinking=false` and injected it alongside client `reasoning_effort` without auto-aligning `enable_thinking` or handling `"off"`. | Frontends sending `reasoning_effort=xhigh/high/low` (or `off` when thinking was on) hit Qwen4's strict Jinja exception (`Conflicting thinking settings`). | Auto-detected thinking from chat template (`--reasoning auto` default), auto-synced `enable_thinking` with `reasoning_effort` (`xhigh/high/low` → `true`, `off/none` → `false`), unlocking automatic per-request dual-mode Qwen4 sampling. |
+| 8 | **KVMem Multi-Turn Tool-Continuation Pressure Eviction**<br>`src/adapter/llama-memory-kvmem.cpp`, `tools/llama-kvmem-driver.cpp`, `src/adapter/llama-kvmem-hooks.h` | When a multi-turn agent prompt (`> 16K` budget) hit a post-decode cached tip (`state_.output > 0`), newly prefilled `role="tool"` blocks received `0.0` pressure score and were evicted once past `recent_tokens=1024`, while `turn_tool_continuation` froze retrieval (`retrieve=false`). | Any tool result `> 1,024` tokens silently lost its earlier half before token #1 was generated, causing severe blindness, hallucinated IDs/URLs, and thinking loops on both Stock and Direct Qwen4. | Added `turn_spans_.pressure_keep` protecting resident blocks of the active user query and arriving turn payload during prefill/decode pressure (capped at 3/4 of budget, skipping media groups). Verified 100% recall on 30K–192K tool continuations (up to 12.2K–165K single tool payloads) + 65K mid-document needle on default `--kvmem-budget 16384`. |
 
 ---
 
