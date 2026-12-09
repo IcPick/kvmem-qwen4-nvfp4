@@ -14,16 +14,16 @@
 
 <p align="center">
   <b>Companion NVFP4 GGUF Bundle (Hugging Face):</b>
-  <a href="https://huggingface.co/IceTick/Qwen4-35B-A3B-Direct-MTP-DFlash2-NVFP4-GGUF"><code>IceTick/Qwen4-35B-A3B-Direct-MTP-DFlash2-NVFP4-GGUF</code></a><br/>
+  <a href="https://huggingface.co/IcPick/Qwen4-35B-A3B-Direct-MTP-DFlash2-NVFP4-GGUF"><code>IcPick/Qwen4-35B-A3B-Direct-MTP-DFlash2-NVFP4-GGUF</code></a><br/>
   <b>Pre-compiled Windows RTX 5090 Release:</b>
-  <a href="https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases"><code>kvmem-qwen4-win-x64-cu132-sm120a.zip</code></a>
+  <a href="https://github.com/IcPick/kvmem-qwen4-nvfp4/releases"><code>kvmem-qwen4-win-x64-cu132-sm120a.zip</code></a>
 </p>
 
 ---
 
 ## 1. Quick Start (Pre-compiled Windows Build)
 
-1. Download **`kvmem-qwen4-win-x64-cu132-sm120a.zip`** from [Releases](https://github.com/Veyssi/kvmem-qwen4-nvfp4/releases) and extract it into the GGUF folder (same directory as the `.gguf` files from [Hugging Face](https://huggingface.co/IceTick/Qwen4-35B-A3B-Direct-MTP-DFlash2-NVFP4-GGUF)).
+1. Download **`kvmem-qwen4-win-x64-cu132-sm120a.zip`** from [Releases](https://github.com/IcPick/kvmem-qwen4-nvfp4/releases) and extract it into the GGUF folder (same directory as the `.gguf` files from [Hugging Face](https://huggingface.co/IcPick/Qwen4-35B-A3B-Direct-MTP-DFlash2-NVFP4-GGUF)).
 2. **Prerequisites**:
    - NVIDIA Blackwell GPU (`sm_120a`: RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell) + recent NVIDIA Driver
    - **CUDA 13.2 Runtime** (`cublas64_13.dll`, `cublasLt64_13.dll` on `PATH` or next to `llama-kvmem-server.exe`)
