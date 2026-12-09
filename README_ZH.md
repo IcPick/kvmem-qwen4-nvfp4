@@ -14,7 +14,7 @@
 
 <p align="center">
   <b>配套无损 NVFP4 GGUF 模型包（Hugging Face）：</b>
-  <a href="https://huggingface.co/IcPick/Qwen4-35B-A3B-Direct-Abliterated-NVFP4-GGUF/blob/main/README_ZH.md"><code>IcPick/Qwen4-35B-A3B-Direct-Abliterated-NVFP4-GGUF</code></a><br/>
+  <a href="https://huggingface.co/IcPick/Qwen4-35B-A3B-Direct-abliterated-NVFP4-GGUF/blob/main/README_ZH.md"><code>IcPick/Qwen4-35B-A3B-Direct-abliterated-NVFP4-GGUF</code></a><br/>
   <b>Windows RTX 5090 预编译发布包：</b>
   <a href="https://github.com/IcPick/kvmem-qwen4-nvfp4/releases"><code>kvmem-qwen4-win-x64-cu132-sm120a.zip</code></a>
 </p>
@@ -23,7 +23,7 @@
 
 ## 1. 开箱即用指南（Windows 预编译版）
 
-1. 从 [Releases](https://github.com/IcPick/kvmem-qwen4-nvfp4/releases) 下载 **`kvmem-qwen4-win-x64-cu132-sm120a.zip`**，解压至存放 [Hugging Face](https://huggingface.co/IcPick/Qwen4-35B-A3B-Direct-Abliterated-NVFP4-GGUF/blob/main/README_ZH.md) `.gguf` 权重文件的同一目录。
+1. 从 [Releases](https://github.com/IcPick/kvmem-qwen4-nvfp4/releases) 下载 **`kvmem-qwen4-win-x64-cu132-sm120a.zip`**，解压至存放 [Hugging Face](https://huggingface.co/IcPick/Qwen4-35B-A3B-Direct-abliterated-NVFP4-GGUF/blob/main/README_ZH.md) `.gguf` 权重文件的同一目录。
 2. **运行环境要求**：
    - NVIDIA Blackwell 架构显卡（`sm_120a`：RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell）及新版 NVIDIA 驱动
    - **CUDA 13.2 Runtime**（`cublas64_13.dll`、`cublasLt64_13.dll` 位于 `PATH` 或与 `llama-kvmem-server.exe` 同目录）
