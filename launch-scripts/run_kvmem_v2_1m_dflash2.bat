@@ -49,9 +49,9 @@ if /i "%SAMPLING_MODE%"=="nonthink" (
   set "SAMPLING_ARGS=--reasoning off --temp 0.7 --top-p 0.80 --top-k 20 --min-p 0.0 --presence-penalty 1.5 --repeat-penalty 1.0"
 )
 
-title Qwen4-35B-A3B Direct-NVFP4 - 1M KVMem + DFlash2 (Text Only) (Port %PORT%)
+title Qwen4-35B-A3B Direct-Thinking-NVFP4 - 1M KVMem + DFlash2 (Text Only) (Port %PORT%)
 echo ============================================================================
-echo  Qwen4-35B-A3B Direct-abliterated-NVFP4 ^| 1M KVMem + DFlash2 (Text Only)
+echo  Qwen4-35B-A3B Direct-Thinking-NVFP4 ^| 1M KVMem + DFlash2 (Text Only)
 echo  Spec    : DFlash2-Q8 (n_max=7, fastest text/code/math)
 echo  KVMem   : -c 1048576 ^| GPU Budget=%KVMEM_BUDGET% + Reserve=%KVMEM_RESERVE% ^| Host Pool=%KVMEM_HOST_MIB% MiB
 echo  Sampling: %SAMPLING_MODE% (Thinking: 1.0/0.95/20/0.0/p=0.0 ^| Direct: 0.7/0.80/20/0.0/p=1.5)
@@ -60,7 +60,7 @@ echo ===========================================================================
 echo.
 
 "%KVMEM_BIN%" ^
-  -m "%MODEL_DIR%\Qwen4-35B-A3B-Direct-abliterated-NVFP4.gguf" ^
+  -m "%MODEL_DIR%\Qwen4-35B-A3B-Direct-Thinking-NVFP4.gguf" ^
   %PLE_ARGS% -ngl 99 -c 1048576 -n 32768 -b 4096 -ub 1024 -np 1 ^
   -fa on -ctk q8_0 -ctv q8_0 ^
   --kvmem --kvmem-budget %KVMEM_BUDGET% --kvmem-gen-reserve %KVMEM_RESERVE% --kvmem-host-mib %KVMEM_HOST_MIB% ^

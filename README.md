@@ -14,7 +14,7 @@
 
 <p align="center">
   <b>Companion NVFP4 GGUF Bundle (Hugging Face):</b>
-  <a href="https://huggingface.co/IcPick/Qwen4-35B-A3B-Direct-abliterated-NVFP4-GGUF"><code>IcPick/Qwen4-35B-A3B-Direct-abliterated-NVFP4-GGUF</code></a><br/>
+  <a href="https://huggingface.co/IcPick/Qwen4-35B-A3B-Direct-Thinking-NVFP4-GGUF"><code>IcPick/Qwen4-35B-A3B-Direct-Thinking-NVFP4-GGUF</code></a><br/>
   <b>Pre-compiled Windows RTX 5090 Release:</b>
   <a href="https://github.com/IcPick/kvmem-qwen4-nvfp4/releases"><code>kvmem-qwen4-win-x64-cu132-sm120a.zip</code></a>
 </p>
@@ -23,12 +23,12 @@
 
 ## 1. Quick Start (Pre-compiled Windows Build)
 
-1. Download **`kvmem-qwen4-win-x64-cu132-sm120a.zip`** from [Releases](https://github.com/IcPick/kvmem-qwen4-nvfp4/releases) and extract it into the GGUF folder (same directory as the `.gguf` files from [Hugging Face](https://huggingface.co/IcPick/Qwen4-35B-A3B-Direct-abliterated-NVFP4-GGUF)).
+1. Download **`kvmem-qwen4-win-x64-cu132-sm120a.zip`** from [Releases](https://github.com/IcPick/kvmem-qwen4-nvfp4/releases) and extract it into the GGUF folder (same directory as the `.gguf` files from [Hugging Face](https://huggingface.co/IcPick/Qwen4-35B-A3B-Direct-Thinking-NVFP4-GGUF)).
 2. **Prerequisites**:
    - NVIDIA Blackwell GPU (`sm_120a`: RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell) + recent NVIDIA Driver
    - **CUDA 13.2 Runtime** (`cublas64_13.dll`, `cublasLt64_13.dll` on `PATH` or next to `llama-kvmem-server.exe`)
    - Visual C++ 2022/2026 x64 Redistributable
-3. Double-click the launcher matching the target workflow in `launch-scripts/` (all `v2` launchers target the universal single-file `Qwen4-35B-A3B-Direct-abliterated-NVFP4.gguf`, 39.7 GiB on disk → ~21.0–23.2 GiB GPU VRAM with 256K–1M KV offloaded to Host RAM, no `--ple` required; `--ple`/`--shard` remains supported for split PLE workflows):
+3. Double-click the launcher matching the target workflow in `launch-scripts/` (all `v2` launchers target the universal single-file `Qwen4-35B-A3B-Direct-Thinking-NVFP4.gguf`, 39.7 GiB on disk → ~21.0–23.2 GiB GPU VRAM with 256K–1M KV offloaded to Host RAM, no `--ple` required; `--ple`/`--shard` remains supported for split PLE workflows):
    - `run_kvmem_v2_256k_dflash2_vision.bat` — **Recommended Daily Driver**: 256K KVMem + DFlash2-Q8 + Vision (~22.5–23.2 GiB net VRAM, **250–269 tok/s** text/math, 2.82s Vision OCR).
    - `run_kvmem_v2_256k_mtp_vision.bat` — **Vision/OCR-Heavy Mode**: 256K KVMem + Built-in MTP + Vision (~24.3 GiB net VRAM, **148 tok/s Vision OCR @ 48.2% draft accept**, zero external draft file).
    - `run_kvmem_v2_1m_dflash2.bat` — **Full 1M Context (Text Only)**: 1,048,576 context + DFlash2-Q8 (~21.9 GiB net VRAM, **244.6 tok/s**).
