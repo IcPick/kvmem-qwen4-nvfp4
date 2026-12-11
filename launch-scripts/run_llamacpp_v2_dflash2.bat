@@ -10,8 +10,8 @@ REM  [Quick Tuning Knobs - edit the set lines below to match your hardware]
 REM  1) SAMPLING_MODE (Official Qwen4-35B-A3B Best-Practice Parameters):
 REM     Unlike llama-kvmem-server, stock llama-server defaults to temp=0.80/top_k=40/min_p=0.05,
 REM     so official Qwen4 sampling parameters are explicitly passed below:
-REM     - thinking : (Default) Official Thinking preset (1.0 / 0.95 / top_k=20 / min_p=0.0 / presence=0.0 / repeat=1.0)
-REM     - nonthink : Official Non-thinking / Daily Direct preset (--reasoning off + 0.7 / 0.80 / top_k=20 / min_p=0.0 / presence=1.5 / repeat=1.0)
+REM     - thinking : (Default) Thinking preset (1.0 / 0.95 / top_k=20 / min_p=0.05 [via MIN_P knob; reduces EN tail bleed in ZH; set 0.0 for upstream])
+REM     - nonthink : Non-thinking / Daily Direct preset (--reasoning off + 0.7 / 0.80 / top_k=20 / min_p=0.05 / presence=1.5 / repeat=1.0)
 REM  2) PLE_ARGS (19.53 GiB FP8 per_layer_token_embd lookup table):
 REM     - Default locks PLE in host RAM (recommended for 48-64 GB+ RAM, ~1% faster)
 REM     - On 32 GB RAM machines, clear PLE_ARGS (set "PLE_ARGS=") to stream PLE via -lzm auto from NVMe
@@ -25,21 +25,22 @@ set "PORT=8081"
 set "HOST=127.0.0.1"
 set "CTX_SIZE=32768"
 set "SAMPLING_MODE=thinking"
+set "MIN_P=0.05"
 set "PLE_ARGS=-lzm off -ot per_layer_token_embd=CPU"
 
 set "MODEL_DIR=%~dp0.."
 set "LLAMA_BIN=llama-server.exe"
 
-set "SAMPLING_ARGS=--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --presence-penalty 0.0 --repeat-penalty 1.0"
+set "SAMPLING_ARGS=--temp 1.0 --top-p 0.95 --top-k 20 --min-p %MIN_P% --presence-penalty 0.0 --repeat-penalty 1.0"
 if /i "%SAMPLING_MODE%"=="nonthink" (
-  set "SAMPLING_ARGS=--reasoning off --temp 0.7 --top-p 0.80 --top-k 20 --min-p 0.0 --presence-penalty 1.5 --repeat-penalty 1.0"
+  set "SAMPLING_ARGS=--reasoning off --temp 0.7 --top-p 0.80 --top-k 20 --min-p %MIN_P% --presence-penalty 1.5 --repeat-penalty 1.0"
 )
 
 title Qwen4-35B-A3B Direct-Thinking-NVFP4 - Stock llama.cpp DFlash2 + Vision (Port %PORT%)
 echo ============================================================================
 echo  Qwen4-35B-A3B Direct-Thinking-NVFP4 ^| Stock llama.cpp High-Speed Mode
 echo  Spec    : DFlash2-Q8 (n_max=7) + Vision mmproj ^| Context=%CTX_SIZE% (VRAM KV q8_0)
-echo  Sampling: %SAMPLING_MODE% (Thinking: 1.0/0.95/20/0.0/p=0.0 ^| Direct: 0.7/0.80/20/0.0/p=1.5)
+echo  Sampling: %SAMPLING_MODE% (Thinking: 1.0/0.95/20/%MIN_P%/p=0.0 ^| Direct: 0.7/0.80/20/%MIN_P%/p=1.5)
 echo  URL     : http://%HOST%:%PORT%  (WebUI / OpenAI API)
 echo ============================================================================
 echo.

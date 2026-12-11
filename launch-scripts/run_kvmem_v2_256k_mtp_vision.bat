@@ -9,8 +9,8 @@ REM
 REM  [Quick Tuning Knobs - edit the set lines below to match your hardware]
 REM  1) SAMPLING_MODE (Official Qwen4-35B-A3B Best-Practice Parameters):
 REM     - auto     : (Recommended) Native per-request auto-switch in llama-kvmem-server:
-REM                  Thinking     : temp=1.0, top_p=0.95, top_k=20, min_p=0.0, presence=0.0, repeat=1.0
-REM                  Non-thinking : temp=0.7, top_p=0.80, top_k=20, min_p=0.0, presence=1.5, repeat=1.0
+REM                  Thinking     : temp=1.0, top_p=0.95, top_k=20, min_p=0.05 (via MIN_P knob; trims EN tail bleed in ZH prose; set 0.0 for upstream)
+REM                  Non-thinking : temp=0.7, top_p=0.80, top_k=20, min_p=0.05 (via MIN_P knob), presence=1.5, repeat=1.0
 REM                  Note: Do NOT hardcode --temp on CLI if you want per-request auto-switch!
 REM     - thinking : Force thinking on and lock CLI defaults to Official Thinking preset
 REM     - nonthink : Force thinking off and lock CLI defaults to Official Daily/Direct preset
@@ -33,6 +33,7 @@ REM ============================================================================
 set "PORT=8081"
 set "HOST=127.0.0.1"
 set "SAMPLING_MODE=auto"
+set "MIN_P=0.05"
 set "PLE_ARGS=-lzm off -ot per_layer_token_embd=CPU"
 set "KVMEM_BUDGET=16384"
 set "KVMEM_RESERVE=4096"
@@ -42,12 +43,12 @@ set "MODEL_DIR=%~dp0.."
 set "KVMEM_BIN=%MODEL_DIR%\llama-kvmem-server.exe"
 if not exist "%KVMEM_BIN%" set "KVMEM_BIN=llama-kvmem-server.exe"
 
-set "SAMPLING_ARGS=--reasoning auto --reasoning-budget -1"
+set "SAMPLING_ARGS=--reasoning auto --reasoning-budget -1 --min-p %MIN_P%"
 if /i "%SAMPLING_MODE%"=="thinking" (
-  set "SAMPLING_ARGS=--reasoning on --reasoning-budget -1 --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --presence-penalty 0.0 --repeat-penalty 1.0"
+  set "SAMPLING_ARGS=--reasoning on --reasoning-budget -1 --temp 1.0 --top-p 0.95 --top-k 20 --min-p %MIN_P% --presence-penalty 0.0 --repeat-penalty 1.0"
 )
 if /i "%SAMPLING_MODE%"=="nonthink" (
-  set "SAMPLING_ARGS=--reasoning off --temp 0.7 --top-p 0.80 --top-k 20 --min-p 0.0 --presence-penalty 1.5 --repeat-penalty 1.0"
+  set "SAMPLING_ARGS=--reasoning off --temp 0.7 --top-p 0.80 --top-k 20 --min-p %MIN_P% --presence-penalty 1.5 --repeat-penalty 1.0"
 )
 
 title Qwen4-35B-A3B Direct-Thinking-NVFP4 - 256K KVMem + MTP + Vision (Port %PORT%)
@@ -55,7 +56,7 @@ echo ===========================================================================
 echo  Qwen4-35B-A3B Direct-Thinking-NVFP4 ^| 256K KVMem + MTP + Vision
 echo  Spec    : Embedded MTP (n_max=3, 0 extra file, best Vision OCR accept)
 echo  KVMem   : -c 262144 ^| GPU Budget=%KVMEM_BUDGET% + Reserve=%KVMEM_RESERVE% ^| Host Pool=%KVMEM_HOST_MIB% MiB
-echo  Sampling: %SAMPLING_MODE% (Thinking: 1.0/0.95/20/0.0/p=0.0 ^| Direct: 0.7/0.80/20/0.0/p=1.5)
+echo  Sampling: %SAMPLING_MODE% (Thinking: 1.0/0.95/20/%MIN_P%/p=0.0 ^| Direct: 0.7/0.80/20/%MIN_P%/p=1.5)
 echo  URL     : http://%HOST%:%PORT%  (WebUI / OpenAI API)
 echo ============================================================================
 echo.

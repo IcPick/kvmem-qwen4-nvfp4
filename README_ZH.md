@@ -44,10 +44,10 @@
 
 | 模式 | `temperature` | `top_p` | `top_k` | `min_p` | `presence_penalty` | `repeat_penalty` | 思考切换方式 |
 |---|---:|---:|---:|---:|---:|---:|---|
-| **思考模式（默认）** | `1.0` | `0.95` | `20` | `0.0` | `0.0` | `1.0` | 默认自动（`--reasoning auto`；或 `--enable-thinking`） |
-| **非思考模式（直答）** | `0.7` | `0.80` | `20` | `0.0` | `1.5` | `1.0` | 按请求传 `reasoning_effort="off"/"none"`、`enable_thinking=false` 或 `--no-think` |
+| **思考模式（默认）** | `1.0` | `0.95` | `20` | `0.05` *(脚本默认)* / `0.0` *(原版)* | `0.0` | `1.0` | 默认自动（`--reasoning auto`；或 `--enable-thinking`） |
+| **非思考模式（直答）** | `0.7` | `0.80` | `20` | `0.05` *(脚本默认)* / `0.0` *(原版)* | `1.5` | `1.0` | 按请求传 `reasoning_effort="off"/"none"`、`enable_thinking=false` 或 `--no-think` |
 
-*(注：原版 `run_llamacpp_v2_dflash2.bat` 保留显式思考采样参数，因原版 `llama-server.exe` 默认值为 `temp=0.80, top_k=40, min_p=0.05`。)*
+*(注：全部 `launch-scripts/*.bat` 已预设 `MIN_P=0.05`［`--min-p 0.05`］，用于在保持写作多样性的同时截断中文生成时极低概率的偶发英文尾词；需严格对齐原版 `0.0` 时修改脚本里的 `MIN_P=0.0` 即可。LM Studio Windows 用户建议在 **Settings → Runtime** 中选用 **`CUDA 13 llama.cpp (Windows)` >= `2.86.0`** 内核。原版 `run_llamacpp_v2_dflash2.bat` 保留显式思考采样参数，因原版 `llama-server.exe` 默认值为 `temp=0.80, top_k=40`。)*
 
 ---
 

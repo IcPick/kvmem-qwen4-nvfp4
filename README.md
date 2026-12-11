@@ -44,10 +44,10 @@ Patched `llama-kvmem-server.exe` defaults to **`--reasoning auto`** (detects Qwe
 
 | Mode | `temperature` | `top_p` | `top_k` | `min_p` | `presence_penalty` | `repeat_penalty` | Thinking Switch |
 |---|---:|---:|---:|---:|---:|---:|---|
-| **Thinking (Default)** | `1.0` | `0.95` | `20` | `0.0` | `0.0` | `1.0` | Automatic (`--reasoning auto` default; or `--enable-thinking`) |
-| **Non-thinking (Direct)** | `0.7` | `0.80` | `20` | `0.0` | `1.5` | `1.0` | Per-request `reasoning_effort="off"/"none"`, `enable_thinking=false`, or `--no-think` |
+| **Thinking (Default)** | `1.0` | `0.95` | `20` | `0.05` *(launcher default)* / `0.0` *(upstream)* | `0.0` | `1.0` | Automatic (`--reasoning auto` default; or `--enable-thinking`) |
+| **Non-thinking (Direct)** | `0.7` | `0.80` | `20` | `0.05` *(launcher default)* / `0.0` *(upstream)* | `1.5` | `1.0` | Per-request `reasoning_effort="off"/"none"`, `enable_thinking=false`, or `--no-think` |
 
-*(Stock `run_llamacpp_v2_dflash2.bat` explicitly passes Thinking Mode flags since stock `llama-server.exe` defaults to `temp=0.80, top_k=40, min_p=0.05`.)*
+*(Note: All `launch-scripts/*.bat` preset `MIN_P=0.05` (`--min-p 0.05`) to trim low-probability isolated English word bleed during Chinese generation without losing prose variety; edit `MIN_P=0.0` inside any `.bat` for strict upstream `min_p=0.0`. For LM Studio Windows users, select **`CUDA 13 llama.cpp (Windows)` >= `2.86.0`** in Settings → Runtime. Stock `run_llamacpp_v2_dflash2.bat` explicitly passes Thinking flags since stock `llama-server.exe` defaults to `temp=0.80, top_k=40`.)*
 
 ---
 
