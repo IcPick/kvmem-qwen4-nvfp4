@@ -155,7 +155,7 @@ Hardware: Single NVIDIA GeForce RTX 5090 (32,607 MiB VRAM), CUDA 13.2, VS2026 Bu
 | V2 + `DFlash2-BF16` (RAM PLE `-lzm off -ot`) | +22.3 GiB | 295.5 tok/s | 185.2 tok/s | 798.1 tok/s | 42.5% (3.96) / 20.3% (2.41) | — |
 | **V2 + `DFlash2-Q8_0` (RAM PLE)** | **+21.9 GiB** | **296.7 tok/s** | **188.0 tok/s** | 782.6 tok/s | 41.6% (3.92) / 20.1% | — |
 
-**Key Takeaway on Variant 1 vs Variant 2:** Quantizing dense layers + MTP to `Q8_0` while keeping all 120 MoE expert tensors lossless `NVFP4` and the 19.5 GiB PLE table lossless `F8_E4M3` (with `.scale` intact) yields **zero PPL degradation (`3.4440` vs `3.4640`)**, **-2.2 GiB VRAM**, **+15% faster prefill**, and **+28% faster decode**.
+**Key Takeaway on Variant 1 vs Variant 2:** Quantizing dense layers + MTP to `Q8_0` while keeping all 120 MoE expert tensors lossless `NVFP4` and the 19.07 GiB PLE table lossless `F8_E4M3` (with `.scale` intact) yields **zero PPL degradation (`3.4440` vs `3.4640`)**, **-2.2 GiB VRAM**, **+15% faster prefill**, and **+28% faster decode**.
 
 ---
 
