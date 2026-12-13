@@ -28,7 +28,7 @@
    - NVIDIA Blackwell 架构显卡（`sm_120a`：RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell）及新版 NVIDIA 驱动
    - **CUDA 13.2 Runtime**（`cublas64_13.dll`、`cublasLt64_13.dll` 位于 `PATH` 或与 `llama-kvmem-server.exe` 同目录）
    - Visual C++ 2022/2026 x64 运行库
-3. 双击 `launch-scripts/` 下对应场景的启动脚本（所有 `v2` 脚本均指向通用单文件 `Qwen4-35B-A3B-Direct-Thinking-NVFP4.gguf`，磁盘 39.7 GiB → GPU 显存 ~21.0–23.2 GiB 且 256K–1M KV 卸载至主机内存，无需 `--ple` 参数；同时仍兼容 `--ple`/`--shard` 拆包用法）：
+3. 双击 `launch-scripts/` 下对应场景的启动脚本（所有 `v2` 脚本均指向通用单文件 `Qwen4-35B-A3B-Direct-Thinking-NVFP4.gguf`，磁盘 39.67 GiB / 42.6 GB → GPU 显存 ~21.0–23.2 GiB 且 256K–1M KV 卸载至主机内存，无需 `--ple` 参数；同时仍兼容 `--ple`/`--shard` 拆包用法）：
    - `run_kvmem_v2_256k_dflash2_vision.bat` — **主力推荐**：256K KVMem + DFlash2-Q8 + 视觉（净显存 ~22.5–23.2 GiB，数学/文本 **250–269 tok/s**，视觉 OCR 2.82s）。
    - `run_kvmem_v2_256k_mtp_vision.bat` — **高频识图/OCR 专用**：256K KVMem + 内置 MTP + 视觉（净显存 ~24.3 GiB，**视觉 OCR 148 tok/s @ 48.2% 草稿接收率**，零额外草稿文件）。
    - `run_kvmem_v2_1m_dflash2.bat` — **完整 1M 纯文本上下文**：1,048,576 上下文 + DFlash2-Q8（净显存 ~21.9 GiB，**244.6 tok/s**）。
@@ -36,7 +36,7 @@
    - `run_kvmem_v2_1m_mtp_vision.bat` — **完整 1M 上下文 + 内置 MTP + 视觉**：1,048,576 上下文 + 内置 MTP（`--spec-kv-dtype q8_0`）+ 视觉（峰值净显存 ~26–27 GiB，32 GB RTX 5090 实测通过）。
    - `run_llamacpp_v2_dflash2.bat` — 原版 `llama.cpp >= b13004` 非 KVMem 极速模式（最高 **296.7 tok/s**）。
 
-*(若主机内存 ≤ 32 GB，去掉脚本中的 `-lzm off -ot per_layer_token_embd=CPU`，即可走默认 `-lzm auto` 从 NVMe 懒加载 19.5 GiB FP8 PLE，速度差仅 ~1%。)*
+*(若主机内存 ≤ 32 GB，去掉脚本中的 `-lzm off -ot per_layer_token_embd=CPU`，即可走默认 `-lzm auto` 从 NVMe 懒加载 19.07 GiB FP8 PLE，速度差仅 ~1%。)*
 
 ### Qwen4 官方采样参数与全自动思考（`auto`）
 
@@ -65,7 +65,7 @@
 
 ### B. Qwen4 内存与投机采样 CLI 扩展（`tools/llama-kvmem-server.cpp`）
 - 新增 **`--ple, --shard PATH,...`**（通过 `common_model_load` / `llama_model_load_from_splits` 加载拆包 FP8 PLE）。
-- 新增 **`-ot, --override-tensor PATTERN=BUFT,...`**（例如 `-ot per_layer_token_embd=CPU` 将 19.5 GiB PLE 常驻主机内存）。
+- 新增 **`-ot, --override-tensor PATTERN=BUFT,...`**（例如 `-ot per_layer_token_embd=CPU` 将 19.07 GiB PLE 常驻主机内存）。
 - 新增 **`-lzm, --lazy-mode on|off|auto`**（显式控制 NVMe 懒加载 PLE 或常驻内存）。
 - 选择 `--spec-type draft-dflash` 时自动跳过旧版 Qwen3.5 `ReplaySSM` 的 `n_max<=5` 启动限制（解锁 Qwen4 `block_size=8` 的 `n_max=7`）。
 
@@ -77,17 +77,17 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
   - **单 Token KV 体积**：`q8_0` 精确为 **10.625 KiB/token**（`f16` 为 **20.0 KiB/token**）。
   - **主机内存全量 KV 占用（`q8_0`）**：**256K 仅 2.66 GiB**、**512K 仅 5.31 GiB**、**1M 仅 10.63 GiB**（显存端固定 `--kvmem-budget 16384` 活跃窗口仅占 ~170–181 MiB）。
 - **每轮极小 PCIe 搬运量**：从主机内存召回高分 KV 页进 16K 显存窗口（例如 83K 大海捞针实测 `stage_in = 240` 块 × 32 token = 7,680 token），单轮 PCIe 传输仅 **~79.7 MiB**（PCIe 4.0/5.0 x16 `< 3 ms`）。配合显存常驻 GDN 状态，在 **203K token**（16K 显存窗的 12.4 倍）下解码仍达 **171–209 tok/s**，预填充达 **5,941 tok/s**。
-- **20.5B FP8 PLE 卸载（`per_layer_token_embd`，19.53 GiB `F8_E4M3`）**：单 token O(1) 行查找表；移出显存至内存（`-lzm off -ot per_layer_token_embd=CPU`）或 NVMe 懒加载（`-lzm auto`）可净省 19.5 GiB 显存，两者吞吐差仅 **~1%**（`295.5` vs `292.4 tok/s`）。
+- **20.5B FP8 PLE 卸载（`per_layer_token_embd`，19.07 GiB `F8_E4M3`）**：单 token O(1) 行查找表；移出显存至内存（`-lzm off -ot per_layer_token_embd=CPU`）或 NVMe 懒加载（`-lzm auto`）可净省 19.07 GiB 显存，两者吞吐差仅 **~1%**（`295.5` vs `292.4 tok/s`）。
 
-#### 端到端显存与主机内存预算（RTX 5090 32 GB，通用单文件 `NVFP4` 39.7 GiB，`q8_0` KV）
+#### 端到端显存与主机内存预算（RTX 5090 32 GB，通用单文件 `NVFP4` 39.67 GiB / 42.6 GB，`q8_0` KV）
 
 | 上下文与投机模式 | GPU 净显存 | 主机内存 — PLE 锁内存（`-lzm off -ot`） | 主机内存 — NVMe 懒加载（`-lzm auto`） | 推荐系统内存 |
 |---|---:|---:|---:|---|
-| 256K KVMem + DFlash2-Q8 + 视觉 | ~23.2 GiB | ~23–25 GiB *(19.5G PLE + ~2.7G KV)* | ~5–8 GiB *(PLE 经 SSD mmap)* | 32 GB（`-lzm auto`）/ 48–64 GB（锁内存） |
-| 256K KVMem + 内置 MTP + 视觉 | ~24.3 GiB | ~23–25 GiB | ~5–8 GiB | 32 GB（`-lzm auto`）/ 48–64 GB（锁内存） |
-| 512K KVMem + DFlash2-Q8（203K 实测） | ~22.1 GiB | ~26–28 GiB *(19.5G PLE + ~5.3G KV)* | ~8–11 GiB | 32 GB（`-lzm auto`）/ 48–64 GB（锁内存） |
-| 1M KVMem + DFlash2-Q8（+ 视觉） | ~21.9–23.2 GiB | ~32–36 GiB *(19.5G PLE + ~10.6G KV)* | ~13–17 GiB | 32 GB（`-lzm auto`）/ 64 GB（锁内存 + 多会话） |
-| 1M KVMem + 内置 MTP + 视觉 | ~26–27 GiB（`--spec-kv-dtype q8_0`） | ~32–36 GiB | ~13–17 GiB | 32 GB（`-lzm auto`）/ 64 GB（锁内存） |
+| 256K KVMem + DFlash2-Q8 + 视觉 | ~23.2 GiB | ~22–25 GiB *(19.1G PLE + ~2.7G KV)* | ~5–8 GiB *(PLE 经 SSD mmap)* | 32 GB（`-lzm auto`）/ 48–64 GB（锁内存） |
+| 256K KVMem + 内置 MTP + 视觉 | ~24.3 GiB | ~22–25 GiB | ~5–8 GiB | 32 GB（`-lzm auto`）/ 48–64 GB（锁内存） |
+| 512K KVMem + DFlash2-Q8（203K 实测） | ~22.1 GiB | ~25–28 GiB *(19.1G PLE + ~5.3G KV)* | ~8–11 GiB | 32 GB（`-lzm auto`）/ 48–64 GB（锁内存） |
+| 1M KVMem + DFlash2-Q8（+ 视觉） | ~21.9–23.2 GiB | ~31–35 GiB *(19.1G PLE + ~10.6G KV)* | ~13–17 GiB | 32 GB（`-lzm auto`）/ 64 GB（锁内存 + 多会话） |
+| 1M KVMem + 内置 MTP + 视觉 | ~26–27 GiB（`--spec-kv-dtype q8_0`） | ~31–35 GiB | ~13–17 GiB | 32 GB（`-lzm auto`）/ 64 GB（锁内存） |
 
 *(注：KVMem 默认 `--kvmem-host-mib 16384`［4 路会话共享 16 GiB 主机 KV 上限］。若需同时驻留多个 1M 会话请适当调大 `--kvmem-host-mib`。)*
 
@@ -116,7 +116,7 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 
 | 模式（KVMem 256K + V2 NVFP4 + `ple-FP8` + 视觉） | 净显存 | 数学 / 代码 `tg` | 技术文本（512 tok）`tg` | **视觉 OCR `tg` 与耗时** | **视觉 OCR 草稿接收率** |
 |---|---:|---:|---:|---:|---:|
-| **DFlash2-Q8（`n_max=7`，额外 412 MiB）** | **+23.2 GiB** | **269.2 tok/s** *(37.3%)* | 164.4 tok/s *(14.6%)* | 127.9 tok/s（3.01s） | **13.6%**（`124/910`） |
+| **DFlash2-Q8（`n_max=7`，额外 411 MiB）** | **+23.2 GiB** | **269.2 tok/s** *(37.3%)* | 164.4 tok/s *(14.6%)* | 127.9 tok/s（3.01s） | **13.6%**（`124/910`） |
 | **内置 MTP（`n_max=3`，0 额外下载）** | +24.3 GiB | 193.3 tok/s *(54.1%)* | **170.9 tok/s** *(42.2%)* | **148.1 tok/s（2.81s）** | **48.2%**（`151/313`） |
 
 **原理解析：**

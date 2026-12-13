@@ -28,7 +28,7 @@
    - NVIDIA Blackwell GPU (`sm_120a`: RTX 5090 / RTX 5080 / RTX PRO 6000 Blackwell) + recent NVIDIA Driver
    - **CUDA 13.2 Runtime** (`cublas64_13.dll`, `cublasLt64_13.dll` on `PATH` or next to `llama-kvmem-server.exe`)
    - Visual C++ 2022/2026 x64 Redistributable
-3. Double-click the launcher matching the target workflow in `launch-scripts/` (all `v2` launchers target the universal single-file `Qwen4-35B-A3B-Direct-Thinking-NVFP4.gguf`, 39.7 GiB on disk → ~21.0–23.2 GiB GPU VRAM with 256K–1M KV offloaded to Host RAM, no `--ple` required; `--ple`/`--shard` remains supported for split PLE workflows):
+3. Double-click the launcher matching the target workflow in `launch-scripts/` (all `v2` launchers target the universal single-file `Qwen4-35B-A3B-Direct-Thinking-NVFP4.gguf`, 39.67 GiB / 42.6 GB on disk → ~21.0–23.2 GiB GPU VRAM with 256K–1M KV offloaded to Host RAM, no `--ple` required; `--ple`/`--shard` remains supported for split PLE workflows):
    - `run_kvmem_v2_256k_dflash2_vision.bat` — **Recommended Daily Driver**: 256K KVMem + DFlash2-Q8 + Vision (~22.5–23.2 GiB net VRAM, **250–269 tok/s** text/math, 2.82s Vision OCR).
    - `run_kvmem_v2_256k_mtp_vision.bat` — **Vision/OCR-Heavy Mode**: 256K KVMem + Built-in MTP + Vision (~24.3 GiB net VRAM, **148 tok/s Vision OCR @ 48.2% draft accept**, zero external draft file).
    - `run_kvmem_v2_1m_dflash2.bat` — **Full 1M Context (Text Only)**: 1,048,576 context + DFlash2-Q8 (~21.9 GiB net VRAM, **244.6 tok/s**).
@@ -36,7 +36,7 @@
    - `run_kvmem_v2_1m_mtp_vision.bat` — **Full 1M Context + Built-in MTP + Vision**: 1,048,576 context + Built-in MTP (`--spec-kv-dtype q8_0`) + Vision (~26–27 GiB peak net VRAM, verified on 32 GB RTX 5090).
    - `run_llamacpp_v2_dflash2.bat` — Stock `llama.cpp >= b13004` non-KVMem max-throughput mode (up to **296.7 tok/s**).
 
-*(If host RAM is ≤ 32 GB, remove `-lzm off -ot per_layer_token_embd=CPU` so default `-lzm auto` streams the 19.5 GiB FP8 PLE table lazily off NVMe SSD with ~1% throughput difference.)*
+*(If host RAM is ≤ 32 GB, remove `-lzm off -ot per_layer_token_embd=CPU` so default `-lzm auto` streams the 19.07 GiB FP8 PLE table lazily off NVMe SSD with ~1% throughput difference.)*
 
 ### Official Qwen4 Sampling Parameters & Auto Thinking
 
@@ -65,7 +65,7 @@ This repository upgrades KVMem's `llama.cpp` backend to **`b13024`** and bridges
 
 ### B. Qwen4 Memory & Speculation CLI Extensions (`tools/llama-kvmem-server.cpp`)
 - Added **`--ple, --shard PATH,...`** (loads split FP8 PLE shard via `common_model_load` / `llama_model_load_from_splits`).
-- Added **`-ot, --override-tensor PATTERN=BUFT,...`** (e.g. `-ot per_layer_token_embd=CPU` to keep the 19.5 GiB PLE table resident in host RAM).
+- Added **`-ot, --override-tensor PATTERN=BUFT,...`** (e.g. `-ot per_layer_token_embd=CPU` to keep the 19.07 GiB PLE table resident in host RAM).
 - Added **`-lzm, --lazy-mode on|off|auto`** (explicit control over on-demand SSD lazy PLE streaming vs RAM-resident PLE).
 - Auto-bypasses legacy Qwen3.5 `ReplaySSM` `n_max<=5` startup guard when `--spec-type draft-dflash` is selected (unlocks `n_max=7` for Qwen4's `block_size=8` DFlash2).
 
@@ -77,17 +77,17 @@ Qwen4-35B-A3B is uniquely well-matched to host-RAM KV offloading:
   - **Per-token KV size**: exact **10.625 KiB/token** in `q8_0` (**20.0 KiB/token** in `f16`).
   - **Full Host-RAM KV footprint (`q8_0`)**: **2.66 GiB @ 256K**, **5.31 GiB @ 512K**, **10.63 GiB @ 1M** (vs ~170–181 MiB resident on GPU for the fixed `--kvmem-budget 16384` active window).
 - **Minimal PCIe Transfer per Turn**: Retrieving and staging top-scored pages from Host RAM into the 16K GPU working window (e.g., `stage_in = 240` blocks × 32 tokens = 7,680 tokens in the 83K needle run) transfers only **~79.7 MiB** across PCIe (< 3 ms on PCIe 4.0/5.0 x16). Combined with GPU-resident GDN states, decode stays at **171–209 tok/s** even at **203K tokens** (12.4× GPU window) and prefill hits **5,941 tok/s**.
-- **20.5B FP8 PLE Offload (`per_layer_token_embd`, 19.53 GiB `F8_E4M3`)**: Sparse O(1) row lookup per token; offloading from VRAM to RAM (`-lzm off -ot per_layer_token_embd=CPU`) or NVMe SSD (`-lzm auto`) removes 19.5 GiB from GPU VRAM with **~1% throughput difference** (`295.5` vs `292.4 tok/s`).
+- **20.5B FP8 PLE Offload (`per_layer_token_embd`, 19.07 GiB `F8_E4M3`)**: Sparse O(1) row lookup per token; offloading from VRAM to RAM (`-lzm off -ot per_layer_token_embd=CPU`) or NVMe SSD (`-lzm auto`) removes 19.07 GiB from GPU VRAM with **~1% throughput difference** (`295.5` vs `292.4 tok/s`).
 
-#### End-to-End VRAM & Host RAM Budget (RTX 5090 32 GB, Single-File `NVFP4` 39.7 GiB, `q8_0` KV)
+#### End-to-End VRAM & Host RAM Budget (RTX 5090 32 GB, Single-File `NVFP4` 39.67 GiB / 42.6 GB, `q8_0` KV)
 
 | Context & Speculation Mode | GPU VRAM (Net) | Host RAM — RAM-Resident PLE (`-lzm off -ot`) | Host RAM — NVMe Lazy PLE (`-lzm auto`) | Recommended System RAM |
 |---|---:|---:|---:|---|
-| 256K KVMem + DFlash2-Q8 + Vision | ~23.2 GiB | ~23–25 GiB *(19.5G PLE + ~2.7G KV)* | ~5–8 GiB *(PLE mmap on SSD)* | 32 GB (`-lzm auto`) / 48–64 GB (RAM PLE) |
-| 256K KVMem + Built-in MTP + Vision | ~24.3 GiB | ~23–25 GiB | ~5–8 GiB | 32 GB (`-lzm auto`) / 48–64 GB (RAM PLE) |
-| 512K KVMem + DFlash2-Q8 (203K verified) | ~22.1 GiB | ~26–28 GiB *(19.5G PLE + ~5.3G KV)* | ~8–11 GiB | 32 GB (`-lzm auto`) / 48–64 GB (RAM PLE) |
-| 1M KVMem + DFlash2-Q8 (+ Vision) | ~21.9–23.2 GiB | ~32–36 GiB *(19.5G PLE + ~10.6G KV)* | ~13–17 GiB | 32 GB (`-lzm auto`) / 64 GB (RAM PLE + multi-session) |
-| 1M KVMem + Built-in MTP + Vision | ~26–27 GiB (`--spec-kv-dtype q8_0`) | ~32–36 GiB | ~13–17 GiB | 32 GB (`-lzm auto`) / 64 GB (RAM PLE) |
+| 256K KVMem + DFlash2-Q8 + Vision | ~23.2 GiB | ~22–25 GiB *(19.1G PLE + ~2.7G KV)* | ~5–8 GiB *(PLE mmap on SSD)* | 32 GB (`-lzm auto`) / 48–64 GB (RAM PLE) |
+| 256K KVMem + Built-in MTP + Vision | ~24.3 GiB | ~22–25 GiB | ~5–8 GiB | 32 GB (`-lzm auto`) / 48–64 GB (RAM PLE) |
+| 512K KVMem + DFlash2-Q8 (203K verified) | ~22.1 GiB | ~25–28 GiB *(19.1G PLE + ~5.3G KV)* | ~8–11 GiB | 32 GB (`-lzm auto`) / 48–64 GB (RAM PLE) |
+| 1M KVMem + DFlash2-Q8 (+ Vision) | ~21.9–23.2 GiB | ~31–35 GiB *(19.1G PLE + ~10.6G KV)* | ~13–17 GiB | 32 GB (`-lzm auto`) / 64 GB (RAM PLE + multi-session) |
+| 1M KVMem + Built-in MTP + Vision | ~26–27 GiB (`--spec-kv-dtype q8_0`) | ~31–35 GiB | ~13–17 GiB | 32 GB (`-lzm auto`) / 64 GB (RAM PLE) |
 
 *(Note: KVMem defaults to `--kvmem-host-mib 16384` [16 GiB shared host KV cap] across `--kvmem-sessions 4`. Increase `--kvmem-host-mib` if retaining multiple simultaneous 1M sessions in RAM.)*
 
@@ -116,7 +116,7 @@ Why is DFlash often described as *"unsupported for Vision, use MTP instead"*? Bo
 
 | Mode (KVMem 256K + V2 NVFP4 + `ple-FP8` + Vision) | Net VRAM | Math / Code `tg` | Tech Prose (512 tok) `tg` | **Vision OCR `tg` & Wall** | **Vision OCR Draft Accept** |
 |---|---:|---:|---:|---:|---:|
-| **DFlash2-Q8 (`n_max=7`, 412 MiB extra)** | **+23.2 GiB** | **269.2 tok/s** *(37.3%)* | 164.4 tok/s *(14.6%)* | 127.9 tok/s (3.01s) | **13.6%** (`124/910`) |
+| **DFlash2-Q8 (`n_max=7`, 411 MiB extra)** | **+23.2 GiB** | **269.2 tok/s** *(37.3%)* | 164.4 tok/s *(14.6%)* | 127.9 tok/s (3.01s) | **13.6%** (`124/910`) |
 | **Built-in MTP (`n_max=3`, 0 MiB extra)** | +24.3 GiB | 193.3 tok/s *(54.1%)* | **170.9 tok/s** *(42.2%)* | **148.1 tok/s (2.81s)** | **48.2%** (`151/313`) |
 
 **Technical Explanation:**
