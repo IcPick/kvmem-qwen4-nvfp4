@@ -9,7 +9,8 @@
 <p align="center">
   <b>Windows x64（<code>sm_120a</code> / CUDA 13.2）免编译开箱即用</b> &middot;
   <b><code>KVMem v0.20.poly1</code> 升级对接 <code>llama.cpp b13024</code></b> &middot;
-  <b>单张 32 GB RTX 5090 运行 256K–1M 超长上下文 + NVFP4 + DFlash2 / 内置 MTP + 视觉</b>
+  <b>单张 32 GB RTX 5090 运行 256K–1M 上下文 + NVFP4 + DFlash2 / 内置 MTP + 视觉</b> &middot;
+  <b>新增：试用/保护两级 + 逻辑时钟 GDSF KV 驻留调度</b>
 </p>
 
 <p align="center">
@@ -18,6 +19,9 @@
   <b>Windows RTX 5090 预编译发布包：</b>
   <a href="https://github.com/IcPick/kvmem-qwen4-nvfp4/releases"><code>kvmem-qwen4-win-x64-cu132-sm120a.zip</code></a>
 </p>
+
+> **最新升级 — 试用/保护两级 + 逻辑时钟 GDSF KV 驻留调度（详见 [第 3 节](#3-多会话-kv-驻留调度试用保护两级--逻辑时钟-gdsf)）：**
+> 替换上游 `--kvmem-sessions` 主机内存目录的纯时间 LRU 淘汰，无需客户端打标签、也无需显存固定分区。一次性无头后台请求（标题生成、记忆抽取、摘要翻译，即使共用相同 System Prompt）全部留在**试用组**（`reuse == 0`），既不拨动衰减时钟也不顶掉**保护组**的 256K–1M 主会话；当你真正开启新多轮主会话聊满约 10 轮时，旧弃坑会话会平滑老化让位，而一旦旧主会话续上一句则瞬间满血回到第一顺位。
 
 ---
 
@@ -93,7 +97,57 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 
 ---
 
-## 3. 完整工程排障报告：实测捕获并修复的 8 项底层 Bug
+## 3. 多会话 KV 驻留调度：试用/保护两级 + 逻辑时钟 GDSF
+
+### 为何原版纯 LRU 会在个人 / Agent 场景反复顶掉主会话
+
+在 KVMem 架构下，完整的 256K–1M 历史 KV 按 32-token 分页常驻主机内存（`--kvmem-host-mib`），显存里仅维护当前通道的热工作集（`--kvmem-budget`，Qwen4 `q8_0` 下 `16K` 仅 `~170 MiB`、`128K` 仅 `~1.33 GiB`）。单通道串行（`-np 1`）切换会话时，`detach_conv()` 会通过 `raw_->has_k_gpu / has_v_gpu` 直接跳过已镜像进内存的旧块（近乎零拷贝切出），切回时 `attach_conv()` 仅单程 H2D 拉回热工作集（PCIe 4.0/5.0 下 `16K` 约 **3–8 ms**、`128K` 约 **30–65 ms**），显存本身不需要切死任何固定辅区。
+
+真正的痛点在 **Host RAM 保留目录淘汰层**（`--kvmem-sessions`，默认 `4`）：上游 `plan_content_group_publication()` 与 `select_content_eviction()` 仅按**纯时间 LRU** 处决旧组，无视上下文长度与多轮复用价值。后台连续进来 4 个一次性无头请求（摘要、记忆抽取、翻译、标题生成），就会直接占满全部保留组，把 500K–1M 主会话从主机内存连根抹杀，下一轮被迫全量重算。
+
+### 调度与淘汰架构拓扑
+
+```mermaid
+flowchart TD
+    REQ["新到达请求 (主会话 / 工具续写 / 后台无头请求)"] --> GPU["单通道 GPU 热工作集 (-np 1，不划固定分区)<br/>16K (~170 MiB) 或 128K (~1.33 GiB) 活跃页"]
+    GPU -->|"detach_conv: 已入内存旧块直接跳过 (n_skip)"| PARK["主机内存分页池 (--kvmem-host-mib)<br/>完整 256K-1M 历史 (32-token 块)"]
+    PARK -->|"attach_conv: 单程 H2D 恢复热工作集 (~3-65 ms)"| GPU
+
+    GPU --> GATE{"observe_reuse(): 是否实测真续写?<br/>(action == extend 且 lcp >= input_end)"}
+
+    GATE -->|"否: 首轮新请求 / 仅共用 System Prompt"| PROB["试用组 Probation (reuse_count == 0)<br/>记录 active_tick = protected_clock<br/>不拨动 protected_clock"]
+    GATE -->|"是: 多轮续写 / 历史主会话回归"| PROT["保护组 Protected (reuse_count = source + 1)<br/>推进 ++protected_clock<br/>重置 active_tick = protected_clock (衰减归 1.0)"]
+
+    PROB --> DIR["Host RAM 会话保留目录 (--kvmem-sessions N)"]
+    PROT --> DIR
+
+    DIR --> FULL{"保留组名额或内存上限已满?"}
+    FULL -->|"未满"| KEEP["多会话在主机内存中共存"]
+    FULL -->|"已满"| EVICT["四级淘汰优先级<br/>1. 优先回收同组冗余旧快照<br/>2. 优先淘汰试用组 (reuse == 0) 中 GDSF 最低分<br/>3. 再淘汰保护组 (reuse > 0) 中衰减后 GDSF 最低分<br/>4. 同分回落最老 last_used (LRU)"]
+```
+
+### 保命分公式与典型场景行为
+
+不依赖客户端打标签、不做死板的单槽硬锁、也不使用睡一觉就会清零的墙上时钟 TTL；所有保留目录与字节压力淘汰统一收敛至 [`kvmem/include/kvmem/content_cache.hpp`](kvmem/include/kvmem/content_cache.hpp) 与 [`tools/kvmem-lane-conversations.h`](tools/kvmem-lane-conversations.h) 的按需计分公式：
+
+$$\text{Score} = \log_2\!\left(1 + \frac{\text{tokens}}{1024}\right) \times \big(1 + \ln(1 + \text{reuse})\big) \times 0.85^{(\text{protected\_clock} - \text{active\_tick})}$$
+
+- **对数长度代价（`log2`）**：既让长主会话远甩开几百 token 的一次性短请求，又避免弃坑的 1M 老会话对活跃的 20K 新主会话形成 50 倍死垄断（压至 ~2 倍温和优势）。
+- **真续写准入门槛（`op.is_continuation`）**：多个一次性无头请求即使共用同一段 System Prompt（`lcp < input_end`），仍可命中前缀加速预填充，但**不会被误判为多轮主会话**，始终留在试用组且不推进衰减时钟。
+- **有效轮次逻辑时钟（`0.85^age`）**：只在真正发生其他保护会话续写时才递增时钟，挂机或睡觉期间原地冻龄不掉分。
+
+| 典型使用场景 | 调度器响应 | 实际效果 |
+|---|---|---|
+| **夜间挂机 8 小时 + 后台刷 50 个一次性无头请求** | 无头请求全留在试用组（`reuse == 0`），`protected_clock` 纹丝不动（$0.85^0 = 1.0$） | 1M 主会话原地冻龄、稳居第一 |
+| **临时切出去问 3 轮短支线（`4K`，`reuse=3`）** | 老主会话仅衰减 $0.85^3 = 0.61$，分数仍高出支线 6 倍以上 | 主会话零受损，容量告急时先退支线 |
+| **真弃坑 1M 老会话，开新 20K 主会话猛聊 10 轮** | 对数代价压缩 + $0.85^{10} \approx 0.20$ 指数衰减令老会话跌破新会话 | 满额时旧会话体面退位，新主会话平滑接班 |
+| **老主会话在被淘汰前又续上 1 句** | `active_tick = ++protected_clock`，衰减因子瞬间归 `1.0` | 老主会话一秒满血重回榜一，新会话退居二线 |
+
+**在线观测（`/slots`）：** 每条通道的 `kvmem.conversations` JSON 新增 `"eviction_policy": "probation_gdsf"`、`"protected_clock"`、`"protected_groups"` 与 `"probation_groups"` 四个实时字段。已通过 `content_cache_test`、`kvmem-lane-conversations-test` 与 `conversation-store-test` 全量验证（旧接口零元数据调用保持原版 LRU 兼容）。
+
+---
+
+## 4. 完整工程排障报告：实测捕获并修复的 8 项底层 Bug
 
 以下 8 个问题均在 RTX 5090 端到端压测中定位并修复：
 
@@ -110,7 +164,7 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 
 ---
 
-## 4. 深度实测对比：DFlash2 与内置 MTP（含视觉场景）
+## 5. 深度实测对比：DFlash2 与内置 MTP（含视觉场景）
 
 为何社区常称 DFlash *“不支持视觉，需改用 MTP”*？在 `llama-kvmem-server.exe` 中用完全相同的提示词与高密度信息图（2,114 token 识图回合）进行了同台实测：
 
@@ -125,7 +179,7 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 
 ---
 
-## 5. RTX 5090（32 GB，Blackwell `sm_120a`）完整实验报告
+## 6. RTX 5090（32 GB，Blackwell `sm_120a`）完整实验报告
 
 测试环境：单卡 NVIDIA GeForce RTX 5090（32,607 MiB 显存），CUDA 13.2，VS2026 BuildTools v18.7.2，`BLACKWELL_NATIVE_FP4 = 1`，`NATIVE_FP8 = 1`，FlashAttention 开启，KV `q8_0/q8_0`。
 
@@ -159,7 +213,7 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 
 ---
 
-## 6. 从源码编译（Windows / Linux / 任意 CUDA 架构）
+## 7. 从源码编译（Windows / Linux / 任意 CUDA 架构）
 
 1. 克隆本仓库并在 `backends/llamacpp/` 拉取原版 `llama.cpp` `b13024` 标签：
    ```bash
@@ -173,20 +227,23 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 
 ---
 
-## 7. 仓库结构与致谢
+## 8. 仓库结构与致谢
 
 ```text
 .
 ├── src/adapter/
 │   ├── llama-memory-kvmem-hybrid-idx.{h,cpp}   # 新增：qwen4exp hybrid_idx KVMem 适配层
-│   ├── llama-memory-kvmem.{h,cpp}              # qwen4exp 分发与独立原生 MTP remove_logical
+│   ├── llama-memory-kvmem.{h,cpp}              # qwen4exp 分发、工具续写压力保护、独立原生 MTP remove_logical
 │   └── ...
 ├── tools/
 │   ├── llama-kvmem-server.cpp                  # --ple/--shard、-ot、-lzm、DFlash2 n_max=7、token 级 PEG、--reasoning auto
+│   ├── kvmem-lane-conversations.h              # 新增：试用/保护分级、protected_clock 逻辑时钟与 /slots 观测字段
 │   ├── kvmem-chat-template.h                   # reasoning_effort 与 enable_thinking 自动无冲突联动
 │   ├── kvmem-vision.cpp                        # b13024 get_media_marker() 兼容
-│   └── llama-kvmem-driver.cpp                  # b13024 common_chat_prompt_part::is_input()
-├── kvmem/                                      # 上游 KVMem 核心（v0.20.poly1）
+│   └── llama-kvmem-driver.cpp                  # b13024 common_chat_prompt_part::is_input() 与 pressure_keep 保护段
+├── kvmem/
+│   ├── include/kvmem/content_cache.hpp         # 新增：试用/保护分级 + 逻辑时钟 GDSF 驻留打分与淘汰引擎
+│   └── ...                                     # 上游 KVMem 核心（v0.20.poly1）
 ├── patches/
 │   ├── llamacpp-b13024-kvmem-qwen4.patch       # 面向 llama.cpp b13024 的 KVMem + Qwen4 整合补丁
 │   └── llamacpp-b13024-converter-fixes.patch   # 上游 b13024 --ple-only 与 DFlash2 转换器修复

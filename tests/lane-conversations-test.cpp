@@ -670,5 +670,94 @@ int main() {
         }
         assert(!a.mm_checkpoint_reclaim && !b.mm_checkpoint_reclaim);
     }
+    {
+        // End-to-end Probation vs Protected + logical-clock GDSF in kvmem_lane_conversations:
+        // 1) A multi-turn main session promotes on Turn 2 (continuation hit) and advances protected_clock.
+        // 2) Repeated one-shot headless calls (even sharing a system prompt prefix!) stay Probation,
+        //    do NOT advance protected_clock, and NEVER evict the Protected main session.
+        // 3) Starting a new multi-turn main session and chatting 10 turns decays the abandoned main
+        //    session below it; resuming the old main session snaps it right back to #1.
+        ServerState state;
+        kvmem_lane_conversations catalog({&state}, 2, 0, true);
+        auto make_prompt = [](int sys_tag, int turn_tag, int body_len) {
+            std::vector<llama_token> toks;
+            toks.reserve(size_t(512 + body_len));
+            for (int i = 0; i < 512; ++i) toks.push_back(sys_tag * 10000 + i);
+            for (int i = 0; i < body_len; ++i) toks.push_back(turn_tag * 10000 + i);
+            return toks;
+        };
+        auto run_turn = [&](const std::vector<llama_token>& toks, uint32_t input_end) {
+            kvmem_prompt prompt(toks);
+            kvmem_lane_conversations::operation op;
+            assert(catalog.select(prompt, "", false, {false}, true, op) == 0);
+            auto& out = access::entry(catalog, op.outgoing);
+            if (op.id != op.outgoing) { out.lane = -1; out.switching = false; }
+            if (op.source_reserved && op.source >= 0) {
+                access::entry(catalog, op.source).switching = false;
+                op.source_reserved = false;
+            }
+            if (op.prepare_begin > 0) catalog.observe_reuse(op, op.prepare_begin);
+            else catalog.observe_reuse(op, 0);
+            auto& in = access::entry(catalog, op.id);
+            in.lane = 0; in.busy = false; in.switching = false;
+            in.committed.prompt = std::make_shared<kvmem_prompt>(toks);
+            in.committed.match.rows = in.committed.match.live_row = int(toks.size());
+            in.committed.match.ckpt_rows = {512, int(toks.size())};
+            in.committed.input_end = input_end;
+            static uint64_t fake_used = 100;
+            in.used = ++fake_used;
+            access::complete(catalog, op, int(toks.size()));
+            // Restore checkpoint 512 so subsequent shared-system-prompt headless calls can hit it too.
+            if (access::exists(catalog, op.id)) {
+                access::entry(catalog, op.id).committed.match.ckpt_rows = {512, int(toks.size())};
+            }
+            return op.id;
+        };
+
+        // Main session Turn 1 (Probation) -> Turn 2 (Protected, protected_clock = 1)
+        std::vector<llama_token> main_toks = make_prompt(1, 1, 2000);
+        run_turn(main_toks, uint32_t(main_toks.size() - 64));
+        assert(catalog.status().at("protected_clock") == 0);
+        assert(catalog.status().at("protected_groups") == 0);
+        assert(catalog.status().at("eviction_policy") == "probation_gdsf");
+
+        for (int i = 0; i < 128; ++i) main_toks.push_back(900000 + i);
+        const int main_t2 = run_turn(main_toks, uint32_t(main_toks.size() - 32));
+        const uint64_t main_group = access::entry(catalog, main_t2).cache_group;
+        assert(catalog.status().at("protected_clock") == 1);
+        assert(catalog.status().at("protected_groups") == 1);
+        assert(access::entry(catalog, main_t2).reuse_count == 1);
+
+        // Flood 8 distinct one-shot headless calls sharing the exact same 512-tok system prompt!
+        // Because lcp (512) < input_end, they are NOT continuations -> stay Probation and
+        // never tick protected_clock or displace main_group.
+        for (int h = 1; h <= 8; ++h) {
+            auto h_toks = make_prompt(1, 100 + h, 300);
+            run_turn(h_toks, uint32_t(h_toks.size() - 32));
+            assert(catalog.status().at("protected_clock") == 1);
+            assert(access::exists(catalog, main_t2));
+            assert(access::entry(catalog, main_t2).cache_group == main_group);
+        }
+
+        // Now start a genuinely new multi-turn session B and chat 10 turns so B promotes
+        // and ages out abandoned main_group (which only had reuse=1, 2.6K tok).
+        std::vector<llama_token> b_toks = make_prompt(2, 1, 4096);
+        run_turn(b_toks, uint32_t(b_toks.size() - 64));
+        int b_tip = -1;
+        for (int turn = 2; turn <= 10; ++turn) {
+            for (int i = 0; i < 128; ++i) b_toks.push_back(2000000 + turn * 1000 + i);
+            b_tip = run_turn(b_toks, uint32_t(b_toks.size() - 32));
+        }
+        assert(access::entry(catalog, b_tip).reuse_count == 9);
+        assert(catalog.status().at("protected_clock") == 10);
+        assert(access::exists(catalog, main_t2)); // still coexists while max_groups == 2
+
+        // Resume main_group once before eviction -> snaps back to active_tick == 11 (full health)!
+        for (int i = 0; i < 64; ++i) main_toks.push_back(990000 + i);
+        const int main_resumed = run_turn(main_toks, uint32_t(main_toks.size() - 16));
+        assert(access::entry(catalog, main_resumed).cache_group == main_group);
+        assert(access::entry(catalog, main_resumed).active_tick == 11);
+        assert(catalog.status().at("protected_clock") == 11);
+    }
     std::cout << "PASS lane conversation eviction, ownership, checkpoint admission and failed handover\n";
 }

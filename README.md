@@ -8,8 +8,9 @@
 
 <p align="center">
   <b>Pre-compiled Windows x64 (<code>sm_120a</code> / CUDA 13.2) Ready to Run</b> &middot;
-  <b>Upgraded <code>KVMem v0.20.poly1</code> &rarr; <code>llama.cpp b13024</code></b> &middot;
-  <b>256K–1M Context + NVFP4 + DFlash2 / Built-in MTP + Vision on Single 32 GB RTX 5090</b>
+  <b><code>KVMem v0.20.poly1</code> &rarr; <code>llama.cpp b13024</code></b> &middot;
+  <b>256K–1M Context + NVFP4 + DFlash2 / Built-in MTP + Vision on Single 32 GB RTX 5090</b> &middot;
+  <b>NEW: Probation/Protected + Logical-Clock GDSF KV Retention</b>
 </p>
 
 <p align="center">
@@ -18,6 +19,9 @@
   <b>Pre-compiled Windows RTX 5090 Release:</b>
   <a href="https://github.com/IcPick/kvmem-qwen4-nvfp4/releases"><code>kvmem-qwen4-win-x64-cu132-sm120a.zip</code></a>
 </p>
+
+> **Latest Upgrade — Probation / Protected + Logical-Clock GDSF KV Retention (see [Section 3](#3-multi-session-kv-retention-probation--protected--logical-clock-gdsf)):**
+> Replaces pure-LRU Host-RAM session eviction (`--kvmem-sessions`) with a zero-partition, zero-client-tag two-tier retention policy. One-shot/headless background requests (title generation, memory extraction, summarization — even when sharing an identical system prompt) stay in **Probation** (`reuse == 0`) without advancing the decay clock or displacing a **Protected** 256K–1M main conversation, while a genuinely active new multi-turn session cleanly dethrones an abandoned main session after ~10 turns and resuming the old session restores #1 priority immediately.
 
 ---
 
@@ -93,7 +97,57 @@ Qwen4-35B-A3B is uniquely well-matched to host-RAM KV offloading:
 
 ---
 
-## 3. Complete Engineering Report: 8 Real Bugs Found & Fixed
+## 3. Multi-Session KV Retention: Probation / Protected + Logical-Clock GDSF
+
+### Why Pure-LRU Breaks Personal & Agent Workloads
+
+Under KVMem, the full 256K–1M KV history lives paged in Host RAM (`--kvmem-host-mib`), while the GPU holds only the active working set (`--kvmem-budget`, e.g. `16K` = `170 MiB` or `128K` = `1.33 GiB` on Qwen4 `q8_0`). On a single serial lane (`-np 1`), switching out the active conversation (`detach_conv`) skips every block already mirrored in Host RAM (`raw_->has_k_gpu / has_v_gpu` → near-zero D2H copy), and switching back (`attach_conv`) performs a single-way H2D restore of only the hot working set (~3–8 ms @ `16K`, ~30–65 ms @ `128K` on PCIe 4.0/5.0 x16).
+
+The real bottleneck was **Host-RAM retention directory eviction** (`--kvmem-sessions`, default `4`): upstream `plan_content_group_publication()` and `select_content_eviction()` used **pure timestamp LRU** blind to token cost and multi-turn reuse. Four consecutive one-shot headless calls (title generation, memory extraction, translation, summarization) filled all 4 slots and wiped a 500K–1M main conversation out of Host RAM completely, forcing a full multi-second recompute.
+
+### Scheduling & Eviction Topology
+
+```mermaid
+flowchart TD
+    REQ["Incoming Request (Chat / Tool / Headless)"] --> GPU["Single-Lane GPU Working Set (-np 1, No Fixed Sub-Partition)<br/>16K (~170 MiB) or 128K (~1.33 GiB) Hot Pages"]
+    GPU -->|"detach_conv: already-harvested blocks skipped (n_skip)"| PARK["Host RAM Paged Store (--kvmem-host-mib)<br/>Full 256K-1M History (32-tok blocks)"]
+    PARK -->|"attach_conv: single-way H2D hot working set (~3-65 ms)"| GPU
+
+    GPU --> GATE{"observe_reuse(): Verified Continuation?<br/>(action == extend AND lcp >= input_end)"}
+
+    GATE -->|"No: Fresh Turn-1 or Shared-System-Prompt Only"| PROB["Probation Tier (reuse_count == 0)<br/>Snapshots active_tick = protected_clock<br/>Does NOT tick protected_clock"]
+    GATE -->|"Yes: True Multi-Turn Continuation / Resume"| PROT["Protected Tier (reuse_count = source + 1)<br/>Advances ++protected_clock<br/>Sets active_tick = protected_clock (decay = 1.0)"]
+
+    PROB --> DIR["Host RAM Retention Directory (--kvmem-sessions N)"]
+    PROT --> DIR
+
+    DIR --> FULL{"Group Quota or Byte Cap Full?"}
+    FULL -->|"No"| KEEP["Coexist in Host RAM"]
+    FULL -->|"Yes"| EVICT["Eviction Priority Order<br/>1. Redundant older snapshot of a multi-version group<br/>2. Probation Tier (reuse == 0) lowest GDSF score<br/>3. Protected Tier (reuse > 0) lowest decayed GDSF score<br/>4. Oldest last_used tie-breaker"]
+```
+
+### Retention Score Formula & Behavior
+
+Instead of rigid client tags, hardcoded slot locks, or wall-clock TTLs, each retained group/snapshot is scored on demand inside [`kvmem/include/kvmem/content_cache.hpp`](kvmem/include/kvmem/content_cache.hpp) and [`tools/kvmem-lane-conversations.h`](tools/kvmem-lane-conversations.h):
+
+$$\text{Score} = \log_2\!\left(1 + \frac{\text{tokens}}{1024}\right) \times \big(1 + \ln(1 + \text{reuse})\big) \times 0.85^{(\text{protected\_clock} - \text{active\_tick})}$$
+
+- **Sublinear cost (`log2`)**: Separates expensive long contexts from 500-token one-shot noise without granting a 1M abandoned corpse an insurmountable 50× monopoly over an active 20K new main conversation.
+- **Strict continuation gate (`op.is_continuation`)**: One-shot headless requests that merely share the same system prompt (`lcp < input_end`) still reuse the shared prefix KV for prefill speed, but remain in **Probation** (`reuse == 0`) and never advance `protected_clock`.
+- **Logical protected-turn clock (`0.85^age`)**: Decays only when other real multi-turn conversations advance, avoiding wall-clock expiration while idle/asleep.
+
+| Real-World Scenario | Mechanism Response | Result |
+|---|---|---|
+| **Overnight idle (8 h) + 50 one-shot headless calls** | Headless calls stay in Probation (`reuse == 0`); `protected_clock` stays frozen (`0.85^0 = 1.0`) | 1M main session stays #1 untouched |
+| **3-turn short side chat (`4K`, `reuse=3`)** | Main session decays only $0.85^3 = 0.61$; score remains >6× higher than side chat | Main session survives; side chat yields first under pressure |
+| **Abandon 1M session, chat 10 turns in new `20K` main session** | `log2` cost compression (~2× gap) + $0.85^{10} \approx 0.20$ decay drops old session below new session | New active main session cleanly takes over when space is needed |
+| **Resume old main session with 1 message before eviction** | `active_tick = ++protected_clock` resets decay to $0.85^0 = 1.0$ | Old main session snaps back to #1 immediately |
+
+**Live Observability (`/slots`):** Each lane's `kvmem.conversations` JSON now reports `"eviction_policy": "probation_gdsf"`, `"protected_clock"`, `"protected_groups"`, and `"probation_groups"`. Verified via `content_cache_test`, `kvmem-lane-conversations-test`, and `conversation-store-test` (all passing; legacy zero-metadata callers automatically preserve exact LRU fallback).
+
+---
+
+## 4. Complete Engineering Report: 8 Real Bugs Found & Fixed
 
 Every bug below was caught by end-to-end hardware verification on RTX 5090 and patched cleanly:
 
@@ -110,7 +164,7 @@ Every bug below was caught by end-to-end hardware verification on RTX 5090 and p
 
 ---
 
-## 4. Deep-Dive Comparison: DFlash2 vs Built-in MTP (With Vision)
+## 5. Deep-Dive Comparison: DFlash2 vs Built-in MTP (With Vision)
 
 Why is DFlash often described as *"unsupported for Vision, use MTP instead"*? Both modes were benchmarked side-by-side inside `llama-kvmem-server.exe` on identical prompts and images (2,114-token dense infographic OCR turn):
 
@@ -125,7 +179,7 @@ Why is DFlash often described as *"unsupported for Vision, use MTP instead"*? Bo
 
 ---
 
-## 5. Full RTX 5090 (32 GB, Blackwell `sm_120a`) Experimental Report
+## 6. Full RTX 5090 (32 GB, Blackwell `sm_120a`) Experimental Report
 
 Hardware: Single NVIDIA GeForce RTX 5090 (32,607 MiB VRAM), CUDA 13.2, VS2026 BuildTools v18.7.2, `BLACKWELL_NATIVE_FP4 = 1`, `NATIVE_FP8 = 1`, FlashAttention ON, KV `q8_0/q8_0`.
 
@@ -159,7 +213,7 @@ Hardware: Single NVIDIA GeForce RTX 5090 (32,607 MiB VRAM), CUDA 13.2, VS2026 Bu
 
 ---
 
-## 6. Build From Source (Windows / Linux / Any CUDA Arch)
+## 7. Build From Source (Windows / Linux / Any CUDA Arch)
 
 1. Clone this repository and fetch stock `llama.cpp` tag `b13024` into `backends/llamacpp/`:
    ```bash
@@ -173,20 +227,23 @@ Hardware: Single NVIDIA GeForce RTX 5090 (32,607 MiB VRAM), CUDA 13.2, VS2026 Bu
 
 ---
 
-## 7. Repository Structure & Credits
+## 8. Repository Structure & Credits
 
 ```text
 .
 ├── src/adapter/
 │   ├── llama-memory-kvmem-hybrid-idx.{h,cpp}   # NEW: qwen4exp hybrid_idx KVMem adapter
-│   ├── llama-memory-kvmem.{h,cpp}              # Dispatches qwen4exp + independent native MTP remove_logical
+│   ├── llama-memory-kvmem.{h,cpp}              # Dispatches qwen4exp, tool-continuation pressure keep, native MTP trim
 │   └── ...
 ├── tools/
 │   ├── llama-kvmem-server.cpp                  # --ple/--shard, -ot, -lzm, DFlash2 n_max=7, token-aware PEG, --reasoning auto
+│   ├── kvmem-lane-conversations.h              # NEW: Probation/Protected tiering, protected_clock, /slots policy telemetry
 │   ├── kvmem-chat-template.h                   # Auto reasoning_effort <-> enable_thinking alignment (zero Jinja conflicts)
 │   ├── kvmem-vision.cpp                        # b13024 get_media_marker() compatibility
-│   └── llama-kvmem-driver.cpp                  # b13024 common_chat_prompt_part::is_input()
-├── kvmem/                                      # Upstream KVMem core (v0.20.poly1)
+│   └── llama-kvmem-driver.cpp                  # b13024 common_chat_prompt_part::is_input() + pressure_keep spans
+├── kvmem/
+│   ├── include/kvmem/content_cache.hpp         # NEW: Probation/Protected + logical-clock GDSF retention scoring & eviction
+│   └── ...                                     # Upstream KVMem core (v0.20.poly1)
 ├── patches/
 │   ├── llamacpp-b13024-kvmem-qwen4.patch       # Consolidated KVMem + Qwen4 patch vs llama.cpp b13024
 │   └── llamacpp-b13024-converter-fixes.patch   # Upstream b13024 --ple-only & DFlash2 converter fixes

@@ -279,10 +279,66 @@ static void deduplication_and_metadata_tests() {
     check(plain.at(3) == appended.at(3) && plain.size() == 3, "incremental digest matches complete input");
 }
 
+static void probation_gdsf_tests() {
+    // 1. Headless Probation flood cannot displace a Protected main session,
+    // even when every Probation entry has a much newer LRU timestamp.
+    std::vector<ContentCacheSlot> slots{
+        {true, false, 1,  nullptr, 1, 512000, 50, 10}, // Protected 500K main session
+        {true, false, 20, nullptr, 2, 500,    0,  10}, // Probation 500-tok headless
+        {true, false, 30, nullptr, 3, 5000,   0,  10}, // Probation 5K one-shot summary
+        {true, false, 40, nullptr, 4, 2000,   0,  10}, // Probation 2K headless
+    };
+    auto plan = plan_content_group_publication(slots, 8, 4, 5, 10);
+    check(plan && plan.retired_slots == std::vector<size_t>({1}),
+        "headless flood must evict lowest-score Probation entry, never Protected main session");
+
+    // 2. Within Probation at the same logical age, a cheap 500-token call
+    // is evicted before an expensive 16K Turn-1 conversation awaiting Turn 2.
+    slots = {
+        {true, false, 5,  nullptr, 1, 16384, 0, 10},
+        {true, false, 99, nullptr, 2, 500,   0, 10},
+    };
+    check(select_content_eviction(slots, 10) == 1,
+        "within Probation, cheap short request yields before expensive Turn-1 prompt");
+
+    // 3. A short 3-turn side chat cannot dethrone an active 1M Protected main session.
+    slots = {
+        {true, false, 1,  nullptr, 1, 1048576, 100, 10}, // 1M main session, 3 protected turns ago
+        {true, false, 99, nullptr, 2, 4096,    3,   13}, // 4K 3-turn side chat
+    };
+    check(select_content_eviction(slots, 13) == 1,
+        "short 3-turn side chat must yield before 1M main session");
+
+    // 4. After ~10 turns of genuinely chatting in a new 20K main session,
+    // the abandoned 1M old session decays below it and yields cleanly.
+    slots = {
+        {true, false, 1,   nullptr, 1, 1048576, 100, 10}, // abandoned 1M session (10 turns stale)
+        {true, false, 100, nullptr, 2, 20480,   10,  20}, // active 20K new main session
+    };
+    check(select_content_eviction(slots, 20) == 0,
+        "active new 20K main session cleanly dethrones abandoned 1M session after ~10 turns");
+
+    // 5. Resuming the 1M session for 1 turn resets decay to 1.0 (full health comeback).
+    slots[0].active_tick = 21;
+    slots[0].reuse_count = 101;
+    slots[0].last_used = 101;
+    check(select_content_eviction(slots, 21) == 1,
+        "resuming old main session immediately restores #1 priority");
+
+    // 6. Stale Probation entry from 20 protected turns ago ages out against a fresh one.
+    slots = {
+        {true, false, 5,  nullptr, 1, 10240, 0, 10}, // stale 10K one-shot from 20 turns ago
+        {true, false, 99, nullptr, 2, 500,   0, 30}, // fresh 500-tok Probation at clock=30
+    };
+    check(select_content_eviction(slots, 30) == 0,
+        "stale Probation entry ages out after many protected turns");
+}
+
 int main() {
     policy_tests();
     branching_and_proof_tests();
     capacity_group_tests();
+    probation_gdsf_tests();
     eviction_and_failure_tests();
     deduplication_and_metadata_tests();
     std::cout << "content cache: concurrent publication, source leases, native proof, tool gates, budgets and failures passed\n";

@@ -4,6 +4,7 @@
 // client conversation/key, device allocator, native state format or scheduler.
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -55,7 +56,39 @@ struct ContentCacheSlot {
     uint64_t last_used = 0;
     const void* immutable_identity = nullptr;
     uint64_t group = 0; // internal capacity grouping; never reuse/replace proof
+    uint64_t tokens = 0;
+    uint32_t reuse_count = 0;
+    uint64_t active_tick = 0;
 };
+
+// Sublinear prefill-cost + logarithmic reuse + logical protected-turn decay.
+// Probation (reuse_count == 0) is always evicted before Protected (reuse_count > 0);
+// when cost/reuse metadata is omitted (all zero), callers fall back to pure last_used LRU.
+inline double content_retention_score(
+        uint64_t tokens, uint32_t reuse_count,
+        uint64_t active_tick, uint64_t active_clock) noexcept {
+    if (tokens == 0 && reuse_count == 0) return 0.0;
+    const double cost = std::log2(1.0 + double(tokens) / 1024.0);
+    const double freq = 1.0 + std::log(1.0 + double(reuse_count));
+    const uint64_t age = active_clock > active_tick ? (active_clock - active_tick) : 0;
+    const double decay = std::pow(0.85, double(std::min<uint64_t>(age, 512)));
+    return cost * freq * decay;
+}
+
+inline bool content_retention_victim_better(
+        uint64_t cand_tokens, uint32_t cand_reuse, uint64_t cand_tick, uint64_t cand_used,
+        uint64_t cur_tokens, uint32_t cur_reuse, uint64_t cur_tick, uint64_t cur_used,
+        uint64_t active_clock) noexcept {
+    const bool cand_protected = cand_reuse > 0;
+    const bool cur_protected = cur_reuse > 0;
+    if (cand_protected != cur_protected) return !cand_protected;
+    const double cand_score = content_retention_score(cand_tokens, cand_reuse, cand_tick, active_clock);
+    const double cur_score = content_retention_score(cur_tokens, cur_reuse, cur_tick, active_clock);
+    const double tol = std::max(cand_score, cur_score) * 1e-12;
+    if (cand_score + tol < cur_score) return true;
+    if (cur_score + tol < cand_score) return false;
+    return cand_used < cur_used;
+}
 
 // Origins denote complete immutable restore points, including their native
 // state, KV/position proof and policy baseline. Adapters preserve an origin only
@@ -122,10 +155,12 @@ struct ContentGroupPublicationPlan : ContentPublicationPlan {
 
 // Shared victim policy for real Host/Disk/metadata pressure as well as full
 // directory slots. Remove a redundant version before the only retained version
-// of another group. A pinned sibling still preserves the group's source; zero
-// means an unknown group and every such record remains independent.
+// of another group. Among equal-redundancy candidates, prefer Probation
+// (reuse_count == 0) over Protected (reuse_count > 0), then lowest GDSF score,
+// then oldest last_used. A pinned sibling still preserves the group's source;
+// zero means an unknown group and every such record remains independent.
 inline std::optional<size_t> select_content_eviction(
-        const std::vector<ContentCacheSlot>& slots) {
+        const std::vector<ContentCacheSlot>& slots, uint64_t active_clock = 0) {
     std::optional<size_t> victim;
     bool redundant = false;
     for (size_t i = 0; i < slots.size(); ++i) {
@@ -135,7 +170,10 @@ inline std::optional<size_t> select_content_eviction(
             return &other != &slot && other.occupied && other.group == slot.group;
         });
         if (!victim || (multiple && !redundant) ||
-                (multiple == redundant && slot.last_used < slots[*victim].last_used)) {
+                (multiple == redundant && content_retention_victim_better(
+                    slot.tokens, slot.reuse_count, slot.active_tick, slot.last_used,
+                    slots[*victim].tokens, slots[*victim].reuse_count, slots[*victim].active_tick, slots[*victim].last_used,
+                    active_clock))) {
             victim = i; redundant = multiple;
         }
     }
@@ -147,12 +185,14 @@ inline std::optional<size_t> select_content_eviction(
 // max_entries bounds physical directory slots; max_groups bounds retained groups.
 inline ContentGroupPublicationPlan plan_content_group_publication(
         const std::vector<ContentCacheSlot>& slots, size_t max_entries,
-        size_t max_groups, uint64_t incoming_group) {
+        size_t max_groups, uint64_t incoming_group, uint64_t active_clock = 0) {
     ContentGroupPublicationPlan plan;
     if (!max_entries || !max_groups) return plan;
     if (!incoming_group) { plan.reason = ContentPublicationReason::Incomplete; return plan; }
     struct Group {
         uint64_t id = 0, used = 0;
+        uint64_t tokens = 0, active_tick = 0;
+        uint32_t reuse_count = 0;
         std::vector<size_t> slots;
         bool pinned = false, retired = false;
     };
@@ -167,9 +207,13 @@ inline ContentGroupPublicationPlan plan_content_group_publication(
             [&](const auto& value) { return value.id == slot.group; });
         // Every unknown origin remains a separate resource group.
         if (group == groups.end()) {
-            groups.push_back({slot.group, slot.last_used, {i}, slot.pinned, false});
+            groups.push_back({slot.group, slot.last_used, slot.tokens, slot.active_tick,
+                slot.reuse_count, {i}, slot.pinned, false});
         } else {
             group->slots.push_back(i); group->used = std::max(group->used, slot.last_used);
+            group->tokens = std::max(group->tokens, slot.tokens);
+            group->active_tick = std::max(group->active_tick, slot.active_tick);
+            group->reuse_count = std::max(group->reuse_count, slot.reuse_count);
             group->pinned = group->pinned || slot.pinned;
         }
         known = known || slot.group == incoming_group;
@@ -181,7 +225,12 @@ inline ContentGroupPublicationPlan plan_content_group_publication(
         for (size_t i = 0; i < groups.size(); ++i) {
             const auto& group = groups[i];
             if (group.retired || group.pinned || group.id == incoming_group) continue;
-            if (!victim || group.used < groups[*victim].used) victim = i;
+            if (!victim || content_retention_victim_better(
+                    group.tokens, group.reuse_count, group.active_tick, group.used,
+                    groups[*victim].tokens, groups[*victim].reuse_count, groups[*victim].active_tick, groups[*victim].used,
+                    active_clock)) {
+                victim = i;
+            }
         }
         if (!victim) {
             plan.retired_slots.clear(); plan.reason = ContentPublicationReason::AllPinned; return plan;
@@ -193,7 +242,7 @@ inline ContentGroupPublicationPlan plan_content_group_publication(
     auto remaining = slots;
     for (size_t i = 0; i < slots.size(); ++i) if (retired[i]) remaining[i].occupied = false;
     while (occupied >= max_entries) {
-        const auto victim = select_content_eviction(remaining);
+        const auto victim = select_content_eviction(remaining, active_clock);
         if (!victim) {
             plan.retired_slots.clear(); plan.reason = ContentPublicationReason::AllPinned; return plan;
         }

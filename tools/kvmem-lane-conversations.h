@@ -17,6 +17,8 @@ class kvmem_lane_conversations {
         uint64_t used = 0, bytes = 0;
         uint64_t native_bytes = 0, reserved_bytes = 0, attachment_bytes = 0;
         uint64_t cache_group = 0;
+        uint32_t reuse_count = 0;
+        uint64_t active_tick = 0;
         std::string client_id;
         bundle_ptr parked {nullptr, llama_kvmem_store_bundle_free};
         kvmem_conversation payload;
@@ -31,7 +33,9 @@ public:
         bool reuse_observed = false;
         bool resident_reuse = false;
         bool content_continuation = false;
+        bool is_continuation = false;
         uint64_t source_group = 0;
+        uint32_t source_reuse = 0;
         size_t prepare_begin = 0;
         int observed_lcp = 0;
     };
@@ -171,6 +175,8 @@ public:
             ++next_id_;
         }
         entries_.at(id).cache_group = next_group_++;
+        entries_.at(id).reuse_count = 0;
+        entries_.at(id).active_tick = 0;
         op.lane = lane;
         op.id = id;
         op.outgoing = resident_[lane];
@@ -179,7 +185,10 @@ public:
         op.resident_reuse = resident_reuse;
         op.content_continuation = fork && plan.action == kvmem_store_action::extend &&
             entries_.at(source).committed.input_end && uint64_t(plan.lcp)>=entries_.at(source).committed.input_end;
+        op.is_continuation = fork && plan.action == kvmem_store_action::extend &&
+            (!entries_.at(source).committed.input_end || uint64_t(plan.lcp)>=entries_.at(source).committed.input_end);
         op.source_group = fork ? entries_.at(source).cache_group : 0;
+        op.source_reuse = fork ? group_max_reuse_locked(entries_.at(source).cache_group, entries_.at(source).reuse_count) : 0;
         if (fork) { entries_.at(op.source).switching = true; op.source_reserved = true; }
         entries_.at(id).busy = true;
         size_t active_branches=0;
@@ -356,6 +365,8 @@ public:
                 held.files.reset();
                 held.committed = snapshot{};
                 held.client_id.clear();
+                held.reuse_count = 0;
+                held.active_tick = 0;
                 held.native_bytes = held.attachment_bytes = held.bytes = 0;
             } else entries_.erase(victim);
             ++evictions_;
@@ -407,6 +418,7 @@ public:
             held.native_bytes = native;
             held.reserved_bytes = 0;
             held.used = ++clock_;
+            if (held.active_tick == 0) held.active_tick = protected_clock_;
             candidate_tokens_=restorable_tokens(held.committed);
             if(retained(held))classify_content_group_locked(active,held);
             else if(minimum_tokens_ && held.committed.match.rows>0)++below_minimum_;
@@ -444,9 +456,24 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         if (op.reuse_observed) return;
         op.reuse_observed = true;
-        if (actual_tokens && op.content_continuation && op.source_group) {
+        if (actual_tokens) {
             auto branch = entries_.find(op.id);
-            if (branch != entries_.end()) branch->second.cache_group = op.source_group;
+            if (branch != entries_.end()) {
+                if (op.content_continuation && op.source_group) {
+                    branch->second.cache_group = op.source_group;
+                }
+                if (op.is_continuation) {
+                    const uint32_t next_reuse = op.source_reuse < UINT32_MAX ? (op.source_reuse + 1) : UINT32_MAX;
+                    branch->second.reuse_count = std::max(branch->second.reuse_count, next_reuse);
+                    branch->second.active_tick = ++protected_clock_;
+                    if (op.source >= 0) {
+                        auto src = entries_.find(op.source);
+                        if (src != entries_.end() && src->second.cache_group == branch->second.cache_group) {
+                            src->second.active_tick = protected_clock_;
+                        }
+                    }
+                }
+            }
         }
         planned_reuse_tokens_ += op.prepare_begin;
         actual_reuse_tokens_ += actual_tokens;
@@ -466,11 +493,14 @@ public:
     json status(int lane = -1) const {
         std::lock_guard<std::mutex> lock(mu_);
         size_t active = 0, retained = 0;
-        std::set<uint64_t> groups;
+        std::set<uint64_t> groups, protected_groups;
         for (const auto & item : entries_) {
             active += item.second.busy ? 1 : 0;
             retained += !item.second.busy && this->retained(item.second) ? 1 : 0;
-            if(this->retained(item.second))groups.insert(item.second.cache_group);
+            if(this->retained(item.second)) {
+                groups.insert(item.second.cache_group);
+                if (item.second.reuse_count > 0) protected_groups.insert(item.second.cache_group);
+            }
         }
         json result = {{"count", entries_.size()}, {"max", max_}, {"bytes", bytes_locked()},
             {"active_sessions", active}, {"retained_sessions", groups.size()},
@@ -496,6 +526,10 @@ public:
         result["actual_reuse_tokens"] = actual_reuse_tokens_;
         result["shared_prefix_fork_supported"] = true;
         result["content_cache_revision"] = 1;
+        result["eviction_policy"] = "probation_gdsf";
+        result["protected_clock"] = protected_clock_;
+        result["protected_groups"] = protected_groups.size();
+        result["probation_groups"] = groups.size() - protected_groups.size();
         result["peak_admitted_requests"] = peak_admitted_requests_;
         result["cache_semantics_revision"] = 2;
         result["cache_min_tokens"] = minimum_tokens_;
@@ -533,7 +567,7 @@ private:
     int max_, next_id_ = 0;
     bool inactive_limit_ = false;
     bool warned_bytes_ = false;
-    uint64_t bytes_max_, clock_ = 0, switches_ = 0, evictions_ = 0, extends_ = 0, forks_ = 0, shared_forks_ = 0;
+    uint64_t bytes_max_, clock_ = 0, protected_clock_ = 0, switches_ = 0, evictions_ = 0, extends_ = 0, forks_ = 0, shared_forks_ = 0;
     uint64_t actual_own_hits_ = 0, actual_shared_hits_ = 0, actual_misses_ = 0;
     uint64_t planned_reuse_tokens_ = 0, actual_reuse_tokens_ = 0;
     uint64_t resident_reuses_ = 0, snapshot_fork_us_ = 0, snapshot_fork_host_bytes_ = 0;
@@ -693,6 +727,19 @@ private:
     bool protected_entry(const entry & held) const {
         return held.refs > 0;
     }
+    static uint64_t slot_tokens(const entry& held) noexcept {
+        const uint64_t restorable = restorable_tokens(held.committed);
+        if (restorable > 0) return restorable;
+        return uint64_t(std::max(0, held.committed.match.rows));
+    }
+    uint32_t group_max_reuse_locked(uint64_t group, uint32_t floor_reuse) const noexcept {
+        uint32_t best = floor_reuse;
+        if (!group) return best;
+        for (const auto& item : entries_) {
+            if (item.second.cache_group == group) best = std::max(best, item.second.reuse_count);
+        }
+        return best;
+    }
     bool prefer_victim(const entry& candidate,const entry* current) const {
         if(!current)return true;
         std::vector<kvmem::ContentCacheSlot> slots;
@@ -701,9 +748,10 @@ private:
             const auto& held=item.second;
             if(&held==&candidate)candidate_slot=slots.size();
             slots.push_back({held.committed.match.rows>0 || &held==&candidate || &held==current,
-                &held!=&candidate && &held!=current,held.used,nullptr,held.cache_group});
+                &held!=&candidate && &held!=current,held.used,nullptr,held.cache_group,
+                slot_tokens(held),held.reuse_count,held.active_tick});
         }
-        const auto selected=kvmem::select_content_eviction(slots);
+        const auto selected=kvmem::select_content_eviction(slots,protected_clock_);
         return selected && *selected==candidate_slot;
     }
     template<class Source> static snapshot describe(const Source & source, uint32_t stored) {
@@ -795,9 +843,10 @@ private:
                 }
                 ids.push_back(item.first);
                 slots.push_back({item.first!=incoming_id && retained(held),
-                    pinned,held.used,nullptr,held.cache_group});
+                    pinned,held.used,nullptr,held.cache_group,
+                    slot_tokens(held),held.reuse_count,held.active_tick});
             }
-            const auto plan=kvmem::plan_content_group_publication(slots,snapshot_slots_,size_t(max_),incoming.cache_group);
+            const auto plan=kvmem::plan_content_group_publication(slots,snapshot_slots_,size_t(max_),incoming.cache_group,protected_clock_);
             if(plan) {
                 for(auto slot:plan.retired_slots) {
                     auto victim=entries_.find(ids.at(slot));
@@ -808,6 +857,7 @@ private:
                         kvmem_execution_scope execution(state.execution.get());
                         llama_driver_clear(state);
                         held.committed=snapshot{};held.client_id.clear();
+                        held.reuse_count=0;held.active_tick=0;
                         held.bytes=payload_bytes(state)+llama_kvmem_store_active_bytes();
                         held.native_bytes=llama_kvmem_store_payload_bytes(llama_kvmem_store_current(),false);
                     } else entries_.erase(victim);
