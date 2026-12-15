@@ -20,8 +20,8 @@
   <a href="https://github.com/IcPick/kvmem-qwen4-nvfp4/releases"><code>kvmem-qwen4-win-x64-cu132-sm120a.zip</code></a>
 </p>
 
-> **最新升级 — 试用/保护两级 + 逻辑时钟 GDSF KV 驻留调度（详见 [第 3 节](#3-多会话-kv-驻留调度试用保护两级--逻辑时钟-gdsf)）：**
-> 替换上游 `--kvmem-sessions` 主机内存目录的纯时间 LRU 淘汰，无需客户端打标签、也无需显存固定分区。一次性无头后台请求（标题生成、记忆抽取、摘要翻译，即使共用相同 System Prompt）全部留在**试用组**（`reuse == 0`），既不拨动衰减时钟也不顶掉**保护组**的 256K–1M 主会话；当你真正开启新多轮主会话聊满约 10 轮时，旧弃坑会话会平滑老化让位，而一旦旧主会话续上一句则瞬间满血回到第一顺位。
+> **最新升级 — 临时/保护两级 + 逻辑时钟 GDSF KV 驻留调度（详见 [第 3 节](#3-多会话-kv-驻留调度试用保护两级--逻辑时钟-gdsf)）：**
+> 替换上游 `--kvmem-sessions` 主机内存目录的KVCache纯时间 LRU 淘汰，长主会话KVCache无需客户端打标签、也无需显存固定分区。一次性无头后台请求（标题生成、记忆抽取、摘要翻译，即使共用相同 System Prompt）全部留在**临时试用组**（`reuse == 0`），既不拨动衰减时钟也不顶掉**保护组**的 256K–1M 主会话KV；当你真正开启新多轮主会话聊满约 10 轮时，旧弃坑会话KVCache平滑老化让位，而一旦旧主会话续上一句则瞬间满血回到第一顺位。
 
 ---
 
@@ -126,9 +126,9 @@ flowchart TD
     FULL -->|"已满"| EVICT["四级淘汰优先级<br/>1. 优先回收同组冗余旧快照<br/>2. 优先淘汰试用组 (reuse == 0) 中 GDSF 最低分<br/>3. 再淘汰保护组 (reuse > 0) 中衰减后 GDSF 最低分<br/>4. 同分回落最老 last_used (LRU)"]
 ```
 
-### 保命分公式与典型场景行为
+### 保护分公式与典型场景行为
 
-不依赖客户端打标签、不做死板的单槽硬锁、也不使用睡一觉就会清零的墙上时钟 TTL；所有保留目录与字节压力淘汰统一收敛至 [`kvmem/include/kvmem/content_cache.hpp`](kvmem/include/kvmem/content_cache.hpp) 与 [`tools/kvmem-lane-conversations.h`](tools/kvmem-lane-conversations.h) 的按需计分公式：
+长主会话KVCache的保留不依赖客户端打标签、不做死板的单槽硬锁、也不使用睡一觉就会清零的墙上时钟 TTL；所有保留目录与字节压力淘汰统一收敛至 [`kvmem/include/kvmem/content_cache.hpp`](kvmem/include/kvmem/content_cache.hpp) 与 [`tools/kvmem-lane-conversations.h`](tools/kvmem-lane-conversations.h) 的按需计分公式：
 
 $$\text{Score} = \log_2\!\left(1 + \frac{\text{tokens}}{1024}\right) \times \big(1 + \ln(1 + \text{reuse})\big) \times 0.85^{(\text{protected\_clock} - \text{active\_tick})}$$
 
