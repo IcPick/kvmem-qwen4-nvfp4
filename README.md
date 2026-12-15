@@ -21,7 +21,7 @@
 </p>
 
 > **Latest Upgrade — Logical-Clock GDSF + Probation / Protected KV Retention (see [Section 3](#3-multi-session-kv-retention-probation--protected--logical-clock-gdsf)):**
-> Replaces pure-LRU Host-RAM session eviction (`--kvmem-sessions`) with a zero-partition, zero-client-tag two-tier retention policy. One-shot/headless background requests (title generation, memory extraction, summarization — even when sharing an identical system prompt) stay in **Probation** (`reuse == 0`) without advancing the decay clock or displacing a **Protected** 256K–1M main conversation, while a genuinely active new multi-turn session cleanly dethrones an abandoned main session after ~10 turns and resuming the old session restores #1 priority immediately.
+> Replaces pure-LRU Host-RAM session eviction (`--kvmem-sessions`) with a zero-partition, zero-client-tag two-tier retention policy for long main-session KV caches. One-shot/headless background requests (title generation, memory extraction, summarization — even when sharing an identical system prompt) stay in **Probation** (`reuse == 0`) without advancing the decay clock or displacing a **Protected** 256K–1M main conversation KV cache, while a genuinely active new multi-turn session cleanly dethrones an abandoned main session's KV cache after ~10 turns and resuming the old session restores #1 priority immediately.
 
 ---
 
@@ -103,7 +103,7 @@ Qwen4-35B-A3B is uniquely well-matched to host-RAM KV offloading:
 
 Under KVMem, the full 256K–1M KV history lives paged in Host RAM (`--kvmem-host-mib`), while the GPU holds only the active working set (`--kvmem-budget`, e.g. `16K` = `170 MiB` or `128K` = `1.33 GiB` on Qwen4 `q8_0`). On a single serial lane (`-np 1`), switching out the active conversation (`detach_conv`) skips every block already mirrored in Host RAM (`raw_->has_k_gpu / has_v_gpu` → near-zero D2H copy), and switching back (`attach_conv`) performs a single-way H2D restore of only the hot working set (~3–8 ms @ `16K`, ~30–65 ms @ `128K` on PCIe 4.0/5.0 x16).
 
-The real bottleneck was **Host-RAM retention directory eviction** (`--kvmem-sessions`, default `4`): upstream `plan_content_group_publication()` and `select_content_eviction()` used **pure timestamp LRU** blind to token cost and multi-turn reuse. Four consecutive one-shot headless calls (title generation, memory extraction, translation, summarization) filled all 4 slots and wiped a 500K–1M main conversation out of Host RAM completely, forcing a full multi-second recompute.
+The real bottleneck was **Host-RAM retention directory eviction** (`--kvmem-sessions`, default `4`): upstream `plan_content_group_publication()` and `select_content_eviction()` used **pure timestamp LRU** blind to token cost and multi-turn reuse. Four consecutive one-shot headless calls (title generation, memory extraction, translation, summarization) filled all 4 slots and wiped a 500K–1M main conversation KV cache out of Host RAM completely, forcing a full multi-second recompute.
 
 ### Scheduling & Eviction Topology
 
