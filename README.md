@@ -20,7 +20,7 @@
   <a href="https://github.com/IcPick/kvmem-qwen4-nvfp4/releases"><code>kvmem-qwen4-win-x64-cu132-sm120a.zip</code></a>
 </p>
 
-> **Latest Upgrade — Probation / Protected + Logical-Clock GDSF KV Retention (see [Section 3](#3-multi-session-kv-retention-probation--protected--logical-clock-gdsf)):**
+> **Latest Upgrade — Logical-Clock GDSF + Probation / Protected KV Retention (see [Section 3](#3-multi-session-kv-retention-probation--protected--logical-clock-gdsf)):**
 > Replaces pure-LRU Host-RAM session eviction (`--kvmem-sessions`) with a zero-partition, zero-client-tag two-tier retention policy. One-shot/headless background requests (title generation, memory extraction, summarization — even when sharing an identical system prompt) stay in **Probation** (`reuse == 0`) without advancing the decay clock or displacing a **Protected** 256K–1M main conversation, while a genuinely active new multi-turn session cleanly dethrones an abandoned main session after ~10 turns and resuming the old session restores #1 priority immediately.
 
 ---
