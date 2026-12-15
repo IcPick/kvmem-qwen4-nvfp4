@@ -21,7 +21,7 @@
 </p>
 
 > **Latest Upgrade — Logical-Clock GDSF + Probation / Protected KV Retention (see [Section 3](#3-multi-session-kv-retention-probation--protected--logical-clock-gdsf)):**
-> Replaces pure-LRU Host-RAM session eviction (`--kvmem-sessions`) with a zero-partition, zero-client-tag two-tier retention policy for long main-session KV caches. One-shot/headless background requests (title generation, memory extraction, summarization — even when sharing an identical system prompt) stay in **Probation** (`reuse == 0`) without advancing the decay clock or displacing a **Protected** 256K–1M main conversation KV cache, while a genuinely active new multi-turn session cleanly dethrones an abandoned main session's KV cache after ~10 turns and resuming the old session restores #1 priority immediately.
+> Replaces pure-LRU Host-RAM session eviction (`--kvmem-sessions`) with a zero-partition, zero-client-tag two-tier retention policy for long main-session KV caches. One-shot/headless background requests (title generation, memory extraction, summarization — even when sharing an identical system prompt) stay in **Probation** (`reuse == 0`) without advancing the decay clock or displacing a **Protected** 256K–1M main conversation KV cache, while a genuinely active new multi-turn session cleanly dethrones an abandoned main session after ~10 turns and resuming the old session restores #1 priority immediately.
 
 ---
 
