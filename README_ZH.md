@@ -20,8 +20,8 @@
   <a href="https://github.com/IcPick/kvmem-qwen4-nvfp4/releases"><code>kvmem-qwen4-win-x64-cu132-sm120a.zip</code></a>
 </p>
 
-> **最新升级 — 临时/保护两级 + 逻辑时钟 GDSF KV 驻留调度（详见 [第 3 节](#3-多会话-kv-驻留调度试用保护两级--逻辑时钟-gdsf)）：**
-> 替换上游 `--kvmem-sessions` 主机内存目录的KVCache纯时间 LRU 淘汰，长主会话KVCache无需客户端打标签、也无需显存固定分区。一次性无头后台请求（标题生成、记忆抽取、摘要翻译，即使共用相同 System Prompt）全部留在**临时试用组**（`reuse == 0`），既不拨动衰减时钟也不顶掉**保护组**的 256K–1M 主会话KV；当你真正开启新多轮主会话聊满约 10 轮时，旧弃坑会话KVCache平滑老化让位，而一旦旧主会话续上一句则瞬间满血回到第一顺位。
+> **最新升级 — 临时/保护两级 + 逻辑时钟 GDSF KV 驻留调度（详见 [第 3 节](#3-多会话-kv-驻留调度临时保护两级--逻辑时钟-gdsf)）：**
+> 替换上游 `--kvmem-sessions` 主机内存目录的KVCache纯时间 LRU 淘汰，长主会话KVCache无需客户端打标签、也无需显存固定分区。一次性无头后台请求（标题生成、记忆抽取、摘要翻译，即使共用相同 System Prompt）全部留在**临时临时组**（`reuse == 0`），既不拨动衰减时钟也不顶掉**保护组**的 256K–1M 主会话KV；当你真正开启新多轮主会话聊满约 10 轮时，旧弃坑会话KVCache平滑老化让位，而一旦旧主会话续上一句则瞬间满血回到第一顺位。
 
 ---
 
@@ -97,7 +97,7 @@ Qwen4-35B-A3B 的结构与主机内存 KV 卸载高度契合：
 
 ---
 
-## 3. 多会话 KV 驻留调度：试用/保护两级 + 逻辑时钟 GDSF
+## 3. 多会话 KV 驻留调度：临时/保护两级 + 逻辑时钟 GDSF
 
 ### 为何原版纯 LRU 会在个人 / Agent 场景反复顶掉主会话
 
@@ -115,7 +115,7 @@ flowchart TD
 
     GPU --> GATE{"observe_reuse(): 是否实测真续写?<br/>(action == extend 且 lcp >= input_end)"}
 
-    GATE -->|"否: 首轮新请求 / 仅共用 System Prompt"| PROB["试用组 Probation (reuse_count == 0)<br/>记录 active_tick = protected_clock<br/>不拨动 protected_clock"]
+    GATE -->|"否: 首轮新请求 / 仅共用 System Prompt"| PROB["临时组 Probation (reuse_count == 0)<br/>记录 active_tick = protected_clock<br/>不拨动 protected_clock"]
     GATE -->|"是: 多轮续写 / 历史主会话回归"| PROT["保护组 Protected (reuse_count = source + 1)<br/>推进 ++protected_clock<br/>重置 active_tick = protected_clock (衰减归 1.0)"]
 
     PROB --> DIR["Host RAM 会话保留目录 (--kvmem-sessions N)"]
@@ -123,7 +123,7 @@ flowchart TD
 
     DIR --> FULL{"保留组名额或内存上限已满?"}
     FULL -->|"未满"| KEEP["多会话在主机内存中共存"]
-    FULL -->|"已满"| EVICT["四级淘汰优先级<br/>1. 优先回收同组冗余旧快照<br/>2. 优先淘汰试用组 (reuse == 0) 中 GDSF 最低分<br/>3. 再淘汰保护组 (reuse > 0) 中衰减后 GDSF 最低分<br/>4. 同分回落最老 last_used (LRU)"]
+    FULL -->|"已满"| EVICT["四级淘汰优先级<br/>1. 优先回收同组冗余旧快照<br/>2. 优先淘汰临时组 (reuse == 0) 中 GDSF 最低分<br/>3. 再淘汰保护组 (reuse > 0) 中衰减后 GDSF 最低分<br/>4. 同分回落最老 last_used (LRU)"]
 ```
 
 ### 保护分公式与典型场景行为
@@ -133,12 +133,12 @@ flowchart TD
 $$\text{Score} = \log_2\!\left(1 + \frac{\text{tokens}}{1024}\right) \times \big(1 + \ln(1 + \text{reuse})\big) \times 0.85^{(\text{protected\_clock} - \text{active\_tick})}$$
 
 - **对数长度代价（`log2`）**：既让长主会话远甩开几百 token 的一次性短请求，又避免弃坑的 1M 老会话对活跃的 20K 新主会话形成 50 倍死垄断（压至 ~2 倍温和优势）。
-- **真续写准入门槛（`op.is_continuation`）**：多个一次性无头请求即使共用同一段 System Prompt（`lcp < input_end`），仍可命中前缀加速预填充，但**不会被误判为多轮主会话**，始终留在试用组且不推进衰减时钟。
+- **真续写准入门槛（`op.is_continuation`）**：多个一次性无头请求即使共用同一段 System Prompt（`lcp < input_end`），仍可命中前缀加速预填充，但**不会被误判为多轮主会话**，始终留在临时组且不推进衰减时钟。
 - **有效轮次逻辑时钟（`0.85^age`）**：只在真正发生其他保护会话续写时才递增时钟，挂机或睡觉期间原地冻龄不掉分。
 
 | 典型使用场景 | 调度器响应 | 实际效果 |
 |---|---|---|
-| **夜间挂机 8 小时 + 后台刷 50 个一次性无头请求** | 无头请求全留在试用组（`reuse == 0`），`protected_clock` 纹丝不动（$0.85^0 = 1.0$） | 1M 主会话原地冻龄、稳居第一 |
+| **夜间挂机 8 小时 + 后台刷 50 个一次性无头请求** | 无头请求全留在临时组（`reuse == 0`），`protected_clock` 纹丝不动（$0.85^0 = 1.0$） | 1M 主会话原地冻龄、稳居第一 |
 | **临时切出去问 3 轮短支线（`4K`，`reuse=3`）** | 老主会话仅衰减 $0.85^3 = 0.61$，分数仍高出支线 6 倍以上 | 主会话零受损，容量告急时先退支线 |
 | **真弃坑 1M 老会话，开新 20K 主会话猛聊 10 轮** | 对数代价压缩 + $0.85^{10} \approx 0.20$ 指数衰减令老会话跌破新会话 | 满额时旧会话体面退位，新主会话平滑接班 |
 | **老主会话在被淘汰前又续上 1 句** | `active_tick = ++protected_clock`，衰减因子瞬间归 `1.0` | 老主会话一秒满血重回榜一，新会话退居二线 |
@@ -237,12 +237,12 @@ $$\text{Score} = \log_2\!\left(1 + \frac{\text{tokens}}{1024}\right) \times \big
 │   └── ...
 ├── tools/
 │   ├── llama-kvmem-server.cpp                  # --ple/--shard、-ot、-lzm、DFlash2 n_max=7、token 级 PEG、--reasoning auto
-│   ├── kvmem-lane-conversations.h              # 新增：试用/保护分级、protected_clock 逻辑时钟与 /slots 观测字段
+│   ├── kvmem-lane-conversations.h              # 新增：临时/保护分级、protected_clock 逻辑时钟与 /slots 观测字段
 │   ├── kvmem-chat-template.h                   # reasoning_effort 与 enable_thinking 自动无冲突联动
 │   ├── kvmem-vision.cpp                        # b13024 get_media_marker() 兼容
 │   └── llama-kvmem-driver.cpp                  # b13024 common_chat_prompt_part::is_input() 与 pressure_keep 保护段
 ├── kvmem/
-│   ├── include/kvmem/content_cache.hpp         # 新增：试用/保护分级 + 逻辑时钟 GDSF 驻留打分与淘汰引擎
+│   ├── include/kvmem/content_cache.hpp         # 新增：临时/保护分级 + 逻辑时钟 GDSF 驻留打分与淘汰引擎
 │   └── ...                                     # 上游 KVMem 核心（v0.20.poly1）
 ├── patches/
 │   ├── llamacpp-b13024-kvmem-qwen4.patch       # 面向 llama.cpp b13024 的 KVMem + Qwen4 整合补丁
