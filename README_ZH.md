@@ -10,7 +10,7 @@
   <b>Windows x64（<code>sm_120a</code> / CUDA 13.2）免编译开箱即用</b> &middot;
   <b><code>KVMem v0.20.poly1</code> 升级对接 <code>llama.cpp b13024</code></b> &middot;
   <b>单张 32 GB RTX 5090 运行 256K–1M 上下文 + NVFP4 + DFlash2 / 内置 MTP + 视觉</b> &middot;
-  <b>新增：试用/保护两级 + 逻辑时钟 GDSF KV 驻留调度</b>
+  <b>新增：临时/保护两级 + 逻辑时钟 GDSF KV 驻留调度</b>
 </p>
 
 <p align="center">
