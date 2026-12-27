@@ -36,9 +36,9 @@ if /i "%SAMPLING_MODE%"=="nonthink" (
   set "SAMPLING_ARGS=--reasoning off --temp 0.7 --top-p 0.80 --top-k 20 --min-p %MIN_P% --presence-penalty 1.5 --repeat-penalty 1.0"
 )
 
-title Qwen4-35B-A3B Direct-Thinking-NVFP4 - Stock llama.cpp DFlash2 + Vision (Port %PORT%)
+title Qwen4-35B-A3B abliterated-Dflash2-1M-KV-Tuned-NVFP4 - Stock llama.cpp DFlash2 + Vision (Port %PORT%)
 echo ============================================================================
-echo  Qwen4-35B-A3B Direct-Thinking-NVFP4 ^| Stock llama.cpp High-Speed Mode
+echo  Qwen4-35B-A3B abliterated-Dflash2-1M-KV-Tuned-NVFP4 ^| Stock llama.cpp High-Speed Mode
 echo  Spec    : DFlash2-Q8 (n_max=7) + Vision mmproj ^| Context=%CTX_SIZE% (VRAM KV q8_0)
 echo  Sampling: %SAMPLING_MODE% (Thinking: 1.0/0.95/20/%MIN_P%/p=0.0 ^| Direct: 0.7/0.80/20/%MIN_P%/p=1.5)
 echo  URL     : http://%HOST%:%PORT%  (WebUI / OpenAI API)
@@ -46,7 +46,7 @@ echo ===========================================================================
 echo.
 
 "%LLAMA_BIN%" ^
-  -m "%MODEL_DIR%\Qwen4-35B-A3B-Direct-Thinking-NVFP4.gguf" ^
+  -m "%MODEL_DIR%\Qwen4-35B-A3B-abliterated-Dflash2-1M-KV-Tuned-NVFP4.gguf" ^
   --mmproj "%MODEL_DIR%\mmproj-Qwen4-35B-A3B-BF16.gguf" ^
   %PLE_ARGS% -ngl 99 -c %CTX_SIZE% -n 32768 -b 4096 -ub 1024 -np 1 ^
   -fa on -ctk q8_0 -ctv q8_0 ^

@@ -56,9 +56,9 @@ if /i "%SAMPLING_MODE%"=="nonthink" (
   set "SAMPLING_ARGS=--reasoning off --temp 0.7 --top-p 0.80 --top-k 20 --min-p %MIN_P% --presence-penalty 1.5 --repeat-penalty 1.0"
 )
 
-title Qwen4-35B-A3B Direct-Thinking-NVFP4 - 1M KVMem + MTP + Vision (Port %PORT%)
+title Qwen4-35B-A3B abliterated-Dflash2-1M-KV-Tuned-NVFP4 - 1M KVMem + MTP + Vision (Port %PORT%)
 echo ============================================================================
-echo  Qwen4-35B-A3B Direct-Thinking-NVFP4 ^| 1M KVMem + MTP + Vision
+echo  Qwen4-35B-A3B abliterated-Dflash2-1M-KV-Tuned-NVFP4 ^| 1M KVMem + MTP + Vision
 echo  Spec    : Embedded MTP (n_max=3, 0 extra file, best Vision OCR accept)
 echo  KVMem   : -c 1048576 ^| GPU Budget=%KVMEM_BUDGET% + Reserve=%KVMEM_RESERVE% ^| Host Pool=%KVMEM_HOST_MIB% MiB
 echo  Sampling: %SAMPLING_MODE% (Thinking: 1.0/0.95/20/%MIN_P%/p=0.0 ^| Direct: 0.7/0.80/20/%MIN_P%/p=1.5)
@@ -67,7 +67,7 @@ echo ===========================================================================
 echo.
 
 "%KVMEM_BIN%" ^
-  -m "%MODEL_DIR%\Qwen4-35B-A3B-Direct-Thinking-NVFP4.gguf" ^
+  -m "%MODEL_DIR%\Qwen4-35B-A3B-abliterated-Dflash2-1M-KV-Tuned-NVFP4.gguf" ^
   --mmproj "%MODEL_DIR%\mmproj-Qwen4-35B-A3B-BF16.gguf" ^
   %PLE_ARGS% -ngl 99 -c 1048576 -n 32768 -b 4096 -ub 1024 -np 1 ^
   -fa on -ctk q8_0 -ctv q8_0 ^
