@@ -12,7 +12,7 @@ REM     Unlike llama-kvmem-server, stock llama-server defaults to temp=0.80/top_
 REM     so official Qwen4 sampling parameters are explicitly passed below:
 REM     - thinking : (Default) Thinking preset (1.0 / 0.95 / top_k=20 / min_p=0.05 [via MIN_P knob; reduces EN tail bleed in ZH; set 0.0 for upstream])
 REM     - nonthink : Non-thinking / Daily Direct preset (--reasoning off + 0.7 / 0.80 / top_k=20 / min_p=0.05 / presence=1.5 / repeat=1.0)
-REM  2) PLE_ARGS (19.53 GiB FP8 per_layer_token_embd lookup table):
+REM  2) PLE_ARGS (19.07 GiB FP8 per_layer_token_embd lookup table):
 REM     - Default locks PLE in host RAM (recommended for 48-64 GB+ RAM, ~1% faster)
 REM     - On 32 GB RAM machines, clear PLE_ARGS (set "PLE_ARGS=") to stream PLE via -lzm auto from NVMe
 REM  3) Context and Batch (Qwen4 q8_0 KV is only 10.625 KiB/tok: 32K = ~0.33 GiB, 128K = ~1.33 GiB VRAM):

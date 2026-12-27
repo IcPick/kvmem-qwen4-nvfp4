@@ -14,16 +14,21 @@ REM                  Non-thinking : temp=0.7, top_p=0.80, top_k=20, min_p=0.05 (
 REM                  Note: Do NOT hardcode --temp on CLI if you want per-request auto-switch!
 REM     - thinking : Force thinking on and lock CLI defaults to Official Thinking preset
 REM     - nonthink : Force thinking off and lock CLI defaults to Official Daily/Direct preset
-REM  2) PLE_ARGS (19.53 GiB FP8 per_layer_token_embd lookup table):
+REM  2) PLE_ARGS (19.07 GiB FP8 per_layer_token_embd lookup table):
 REM     - Default locks PLE in host RAM (recommended for 48-64 GB+ RAM, ~1% faster)
 REM     - On 32 GB RAM machines, clear PLE_ARGS (set "PLE_ARGS=") to stream PLE via -lzm auto from NVMe
 REM  3) KVMem GPU Window and Host RAM Pool (Qwen4 has only 10 QSA layers = 10.625 KiB/tok at q8_0):
-REM     - KVMEM_BUDGET   : Active GPU KV window (16384 = ~170 MiB VRAM). On 32 GB RTX 5090 with spare VRAM,
-REM                        you can raise this to 65536 (~0.66 GiB) or 163840 (~1.66 GiB) to reduce paging.
-REM     - KVMEM_RESERVE  : Per-turn generation headroom before re-selection (4096 = ~43 MiB; raise to 16384-32768
-REM                        for very long single-turn essays/code when using a large KVMEM_BUDGET).
-REM     - KVMEM_HOST_MIB : Shared host RAM KV pool (1 full 256K session uses ~2.66 GiB host RAM (q8_0 KV); 16384 MiB easily holds multiple 256K sessions).
+REM     - KVMEM_BUDGET   : Active GPU KV window (tokens; GPU KV = (BUDGET + RESERVE) * 10.625 KiB).
+REM     - KVMEM_RESERVE  : Per-turn decode workspace before mid-turn re-selection (NOT an output cap).
+REM     - KVMEM_HOST_MIB : Shared host RAM KV pool (1 full 256K session ~= 2.66 GiB host RAM at q8_0).
 REM     - Keep -ctk q8_0 -ctv q8_0 and default --kvmem-block-tokens 32 (no need to degrade V to q5_0 on Qwen4).
+REM     - Recommended Manual Tiers (edit the 3 set lines below to match your GPU VRAM & System RAM):
+REM       [Tier 1 - Safe Default | 24-32 GB GPU / 32 GB RAM]:
+REM         BUDGET=16384  RESERVE=4096   HOST_MIB=16384  (~0.21 GiB GPU KV | ~6x full 256K sessions in RAM)
+REM       [Tier 2 - 32 GB RTX 5090 + 64 GB RAM Sweet Spot (Recommended)]:
+REM         BUDGET=81920  RESERVE=32768  HOST_MIB=32768  (~1.16 GiB GPU KV, +0.95 GiB VRAM | 80K zero-paging + 32K gen + ~12x 256K in RAM)
+REM       [Tier 3 - 32 GB GPU + 96 GB+ RAM Ultra-Wide Window (B+R <= 262144)]:
+REM         BUDGET=163840 RESERVE=32768  HOST_MIB=40960  (~1.99 GiB GPU KV, +1.78 GiB VRAM | 160K zero-paging window)
 REM  Vision   : Enabled on GPU (mmproj ~861 MiB; avoid --no-mmproj-offload or low --image-max-tokens unless VRAM-starved)
 REM  4) Throughput and Safety Defaults:
 REM     - -b 4096 -ub 1024 : Faster long-prompt prefill with bounded peak activation VRAM
